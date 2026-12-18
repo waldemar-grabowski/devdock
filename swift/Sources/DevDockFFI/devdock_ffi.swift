@@ -782,9 +782,20 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
      */
     func listProjects(cancel: CancelToken?) async throws  -> [ProjectInfo]
     
+    func restartContainer(id: String, cancel: CancelToken?) async throws 
+    
     func restartProject(name: String, cancel: CancelToken?) async throws 
     
+    /**
+     * Command line for a terminal that opens a shell in the container (bash if present, else sh).
+     */
+    func shellCommand(containerId: String) throws  -> String
+    
+    func startContainer(id: String, cancel: CancelToken?) async throws 
+    
     func startProject(name: String, cancel: CancelToken?) async throws 
+    
+    func stopContainer(id: String, cancel: CancelToken?) async throws 
     
     func stopProject(name: String, cancel: CancelToken?) async throws 
     
@@ -1006,6 +1017,22 @@ open func listProjects(cancel: CancelToken?)async throws  -> [ProjectInfo]  {
         )
 }
     
+open func restartContainer(id: String, cancel: CancelToken?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_restart_container(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_void,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_void,
+            freeFunc: ffi_devdock_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
 open func restartProject(name: String, cancel: CancelToken?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1022,12 +1049,57 @@ open func restartProject(name: String, cancel: CancelToken?)async throws   {
         )
 }
     
+    /**
+     * Command line for a terminal that opens a shell in the container (bash if present, else sh).
+     */
+open func shellCommand(containerId: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_devdockengine_shell_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(containerId),uniffiCallStatus
+    )
+})
+}
+    
+open func startContainer(id: String, cancel: CancelToken?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_start_container(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_void,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_void,
+            freeFunc: ffi_devdock_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
 open func startProject(name: String, cancel: CancelToken?)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_devdock_ffi_fn_method_devdockengine_start_project(
                         self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_void,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_void,
+            freeFunc: ffi_devdock_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+open func stopContainer(id: String, cancel: CancelToken?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_stop_container(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterOptionTypeCancelToken.lower(cancel)
                 )
             },
             pollFunc: ffi_devdock_ffi_rust_future_poll_void,
@@ -2507,10 +2579,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_projects() != 60401) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_restart_container() != 33004) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_restart_project() != 26562) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_shell_command() != 24743) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_start_container() != 24720) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_start_project() != 4780) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_stop_container() != 33866) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_stop_project() != 45436) {

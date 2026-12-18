@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import DevDockFFI
@@ -130,6 +131,51 @@ public final class ProjectsStore {
     subscription = nil
     pump?.cancel(); pump = nil
   }
+
+  /// Container ids with an action in flight.
+  public private(set) var busyContainers: Set<String> = []
+
+  /// Start, stop or restart one container (by id).
+  public func perform(_ action: Action, container id: String) async {
+    guard !busyContainers.contains(id) else { return }
+    busyContainers.insert(id); defer { busyContainers.remove(id) }
+    let engine = self.engine
+    do {
+      try await withRustCancellation { token in
+        switch action {
+        case .start: try await engine.startContainer(id: id, cancel: token)
+        case .stop: try await engine.stopContainer(id: id, cancel: token)
+        case .restart: try await engine.restartContainer(id: id, cancel: token)
+        }
+      }
+    } catch FfiError.Cancelled {
+    } catch {
+      lastError = Self.describe(error)
+    }
+  }
+
+  /// Opens Terminal with an interactive shell in the container (bash if present, else sh).
+  /// Writes a one-off `.command` file and hands it to the system, so no Automation permission is needed.
+  public func openShell(container id: String, name: String) {
+    do {
+      let cmd = try engine.shellCommand(containerId: id)
+      let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DevDockShells", isDirectory: true)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      let safe = name.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+      let file = dir.appendingPathComponent("\(safe.isEmpty ? "container" : safe).command")
+      try "#!/bin/sh\nclear\necho \"DevDock: shell in \(safe)\"\nexec \(cmd)\n".write(to: file, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+      lastShellFile = file
+      if !Self.openInTerminal(file) { lastError = "Could not open Terminal for \(file.path)" }
+    } catch {
+      lastError = Self.describe(error)
+    }
+  }
+
+  /// The last `.command` file written by `openShell` (tests read it).
+  public private(set) var lastShellFile: URL?
+  /// Replaced in tests so no Terminal window opens.
+  public static var openInTerminal: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
   public func perform(_ action: Action, on project: String) async {
     busy.insert(project); defer { busy.remove(project) }

@@ -188,6 +188,13 @@ where T: Send + 'static {
     r.map_err(|e| FfiError::Internal { message: e.to_string() })?
 }
 
+async fn container(id: String, action: ProjectAction, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+    cancellable(cancel, async move {
+        let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+        Ok(eng::container_action(&d, &id, action).await?)
+    }).await
+}
+
 #[uniffi::export]
 impl DevDockEngine {
     /// Starts watching Docker: connection changes and full project snapshots go to `listener`.
@@ -230,6 +237,21 @@ impl DevDockEngine {
     /// `compose down` for a running or stopped project (containers and networks; volumes are kept).
     pub async fn compose_down(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
         cancellable(cancel, async move { Ok(eng::compose_down(&eng::socket()?, &name).await?) }).await
+    }
+
+    pub async fn start_container(&self, id: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        container(id, ProjectAction::Start, cancel).await
+    }
+    pub async fn stop_container(&self, id: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        container(id, ProjectAction::Stop, cancel).await
+    }
+    pub async fn restart_container(&self, id: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        container(id, ProjectAction::Restart, cancel).await
+    }
+
+    /// Command line for a terminal that opens a shell in the container (bash if present, else sh).
+    pub fn shell_command(&self, container_id: String) -> Result<String, FfiError> {
+        guard(|| eng::socket().and_then(|s| eng::shell_command(&s, &container_id)))?.map_err(Into::into)
     }
 
     /// Follows a container's logs (last `tail` lines first) until cancelled or the container stops.

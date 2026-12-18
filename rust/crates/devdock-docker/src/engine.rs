@@ -58,6 +58,7 @@ pub enum EngineError {
     Io(std::io::Error),
     UnknownProject(String),
     NoComposeFile(String),
+    UnknownContainer(String),
 }
 
 impl std::fmt::Display for EngineError {
@@ -71,6 +72,7 @@ impl std::fmt::Display for EngineError {
                 match code { Some(c) => write!(f, "docker compose failed (exit {c}): {msg}"), None => write!(f, "docker compose failed: {msg}") }
             }
             Self::Io(e) => write!(f, "io: {e}"),
+            Self::UnknownContainer(c) => write!(f, "no compose container with id {c}"),
             Self::NoComposeFile(p) => write!(f, "no compose file at {p} (looked for {})", COMPOSE_FILE_NAMES.join(", ")),
             Self::UnknownProject(p) => write!(f, "no compose project named '{p}' on this Docker runtime"),
         }
@@ -196,6 +198,37 @@ pub async fn compose_up(sock: &Path, path: &Path) -> Result<ComposeFile, EngineE
 pub async fn compose_down(sock: &Path, project: &str) -> Result<(), EngineError> {
     require_project(sock, project).await?;
     compose_cli(sock, None, &["-p", project, "down"]).await.map(|_| ())
+}
+
+/// Seconds a stopping container gets after SIGTERM before SIGKILL (compose's default).
+pub const STOP_GRACE_SECS: i32 = 10;
+
+/// Start, stop (10 s grace, like compose) or restart one container through the API.
+/// Fails with `UnknownContainer` for an id that no compose container has.
+pub async fn container_action(d: &Docker, id: &str, action: ProjectAction) -> Result<(), EngineError> {
+    use bollard::query_parameters::{RestartContainerOptionsBuilder, StopContainerOptionsBuilder};
+    if !list_projects(d).await?.iter().flat_map(|p| &p.containers).any(|c| c.id == id) {
+        return Err(EngineError::UnknownContainer(id.to_string()));
+    }
+    // The client's default timeout (10 s) is shorter than a stop that waits out the 10 s grace
+    // period for a container that ignores SIGTERM, so give stop/restart room.
+    let d = &d.clone().with_timeout(Duration::from_secs(STOP_GRACE_SECS as u64 + 30));
+    match action {
+        ProjectAction::Start => d.start_container(id, None::<bollard::query_parameters::StartContainerOptions>).await.map(|_| ())?,
+        ProjectAction::Stop => d.stop_container(id, Some(StopContainerOptionsBuilder::default().t(STOP_GRACE_SECS).build())).await.map(|_| ())?,
+        ProjectAction::Restart => d.restart_container(id, Some(RestartContainerOptionsBuilder::default().t(STOP_GRACE_SECS).build())).await.map(|_| ())?,
+    }
+    Ok(())
+}
+
+/// Shell command line that opens an interactive shell in a container, for a terminal to run.
+/// Uses the same socket as the engine and prefers bash, falling back to sh.
+pub fn shell_command(sock: &Path, container_id: &str) -> Result<String, EngineError> {
+    let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    Ok(format!("{} --host {} exec -it {} sh -c {}",
+        q(&bin.display().to_string()), q(&format!("unix://{}", sock.display())), q(container_id),
+        q("command -v bash >/dev/null 2>&1 && exec bash || exec sh")))
 }
 
 /// Log lines (stdout and stderr) of one container, following.

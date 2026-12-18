@@ -279,10 +279,51 @@ struct ProjectDetail: View {
         TableColumn("Status", value: \.status)
       }
       .frame(minHeight: 120, maxHeight: 200)
+      .contextMenu(forSelectionType: String.self) { ids in
+        if let c = project.containers.first(where: { ids.contains($0.id) }) {
+          ContainerActions(container: c, store: store, style: .menu)
+        }
+      }
+      if let c = project.containers.first(where: { $0.id == container }) {
+        HStack {
+          Text(c.name).font(.subheadline.bold())
+          Text(c.state).font(.caption).foregroundStyle(.secondary)
+          Spacer()
+          ContainerActions(container: c, store: store, style: .buttons)
+        }
+      }
       LogView(logs: logs, hasSelection: container != nil)
     }
     .padding()
   }
+}
+
+/// Start/Stop/Restart and Open Shell for one container, as buttons or menu items.
+struct ContainerActions: View {
+  enum Style { case buttons, menu }
+  let container: ContainerInfo
+  let store: ProjectsStore
+  let style: Style
+
+  var body: some View {
+    let busy = store.busyContainers.contains(container.id)
+    let running = container.state == "running"
+    if style == .buttons, busy { ProgressView().controlSize(.small) }
+    Group {
+      if running {
+        Button("Stop") { act(.stop) }
+        Button("Restart") { act(.restart) }
+        Button("Open Shell") { store.openShell(container: container.id, name: container.name) }
+          .help("Opens Terminal with docker exec into \(container.name)")
+      } else {
+        Button("Start") { act(.start) }
+      }
+    }
+    .disabled(busy)
+    .controlSize(.small)
+  }
+
+  func act(_ a: ProjectsStore.Action) { Task { await store.perform(a, container: container.id) } }
 }
 
 struct LogView: View {
