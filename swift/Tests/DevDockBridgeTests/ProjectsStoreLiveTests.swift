@@ -48,4 +48,46 @@ import DevDockBridge
     store.stopWatching()
     #expect(!store.isWatching)
   }
+
+  @Test func upDownAndRecents() async throws {
+    let suite = "devdock-test-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("devdock-swift-up-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.removeItem(at: dir)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try "services:\n  web:\n    image: busybox:1.36\n    command: [\"sleep\", \"3600\"]\n    init: true\n"
+      .write(to: dir.appendingPathComponent("compose.yaml"), atomically: true, encoding: .utf8)
+    let name = dir.lastPathComponent
+
+    let store = ProjectsStore(engine: DevDockEngine(), defaults: defaults)
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("connected") { if case .connected = store.connection { return true } else { return false } }
+
+    #expect(await store.up(path: dir.path))  // a folder, not the file
+    #expect(store.recents.map(\.name) == [name])
+    #expect(store.recents.first?.path.hasSuffix("/compose.yaml") == true)
+    print("STORE: up reflected \(try await waitFor("running") { store.projects.first { $0.name == name }?.running == 1 })")
+    #expect(store.idleRecents.isEmpty)
+
+    await store.down(project: name)
+    #expect(store.lastError == nil)
+    print("STORE: down reflected \(try await waitFor("gone") { !store.projects.contains { $0.name == name } })")
+    #expect(store.idleRecents.map(\.name) == [name])
+
+    // persisted across launches
+    let reloaded = ProjectsStore(engine: DevDockEngine(), defaults: defaults)
+    #expect(reloaded.recents == store.recents)
+
+    // errors surface, and a failed open is not remembered
+    #expect(await store.up(path: "/nonexistent/devdock") == false)
+    print("STORE: bad path -> \(store.lastError ?? "nil")")
+    #expect(store.lastError?.contains("no compose file") == true)
+    #expect(store.recents.count == 1)
+
+    store.forget(store.recents[0])
+    #expect(store.recents.isEmpty)
+    try? FileManager.default.removeItem(at: dir)
+  }
 }

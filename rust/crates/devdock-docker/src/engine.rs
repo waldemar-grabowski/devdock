@@ -57,6 +57,7 @@ pub enum EngineError {
     Compose { code: Option<i32>, stderr: String },
     Io(std::io::Error),
     UnknownProject(String),
+    NoComposeFile(String),
 }
 
 impl std::fmt::Display for EngineError {
@@ -65,13 +66,27 @@ impl std::fmt::Display for EngineError {
             Self::NoSocket => write!(f, "no Docker socket found (Docker Desktop, OrbStack, Colima or DOCKER_HOST)"),
             Self::NoDockerBinary => write!(f, "docker CLI not found"),
             Self::Docker(e) => write!(f, "docker: {e}"),
-            Self::Compose { code, stderr } => write!(f, "docker compose failed ({code:?}): {}", stderr.trim()),
+            Self::Compose { code, stderr } => {
+                let msg = compose_error_text(stderr);
+                match code { Some(c) => write!(f, "docker compose failed (exit {c}): {msg}"), None => write!(f, "docker compose failed: {msg}") }
+            }
             Self::Io(e) => write!(f, "io: {e}"),
+            Self::NoComposeFile(p) => write!(f, "no compose file at {p} (looked for {})", COMPOSE_FILE_NAMES.join(", ")),
             Self::UnknownProject(p) => write!(f, "no compose project named '{p}' on this Docker runtime"),
         }
     }
 }
 impl std::error::Error for EngineError {}
+
+/// Drops compose's progress lines (" Network x Creating", " Container y Started") from stderr,
+/// keeping the actual error. Falls back to the whole text if nothing else is left.
+pub fn compose_error_text(stderr: &str) -> String {
+    const PROGRESS: [&str; 4] = ["Network ", "Container ", "Volume ", "Image "];
+    let kept: Vec<&str> = stderr.lines().map(str::trim)
+        .filter(|l| !l.is_empty() && !PROGRESS.iter().any(|p| l.starts_with(p)))
+        .collect();
+    if kept.is_empty() { stderr.trim().to_string() } else { kept.join("\n") }
+}
 impl From<bollard::errors::Error> for EngineError { fn from(e: bollard::errors::Error) -> Self { Self::Docker(e) } }
 
 /// All compose projects, sorted by name; containers sorted by service then name.
@@ -101,26 +116,86 @@ pub async fn list_projects(d: &Docker) -> Result<Vec<Project>, EngineError> {
 #[derive(Debug, Clone, Copy)]
 pub enum ProjectAction { Start, Stop, Restart }
 
-/// `docker --host unix://<sock> compose -p <name> <action>`. The host is passed explicitly
+/// Directories searched for the docker CLI and its credential helpers
+/// (`docker-credential-desktop`, `-osxkeychain`), which `compose up` needs to pull images.
+const CLI_PATH: &str = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin";
+
+/// `docker --host unix://<sock> compose <args>`: argv only, minimal env. The host is passed explicitly
 /// so the CLI talks to the same daemon as the API client, whatever `docker context` is active (D-001 finding 4).
-/// Fails with `UnknownProject` if no container carries the project label, because
-/// `docker compose -p <unknown> stop` exits 0 and would hide the mistake.
-pub async fn project_action(sock: &Path, project: &str, action: ProjectAction) -> Result<(), EngineError> {
-    let d = connect(sock).await?;
-    if !list_projects(&d).await?.iter().any(|p| p.name == project) {
-        return Err(EngineError::UnknownProject(project.to_string()));
-    }
+async fn compose_cli(sock: &Path, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output, EngineError> {
     let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
-    let verb = match action { ProjectAction::Start => "start", ProjectAction::Stop => "stop", ProjectAction::Restart => "restart" };
-    let out = tokio::process::Command::new(bin)
-        .arg("--host").arg(format!("unix://{}", sock.display()))
-        .args(["compose", "-p", project, verb])
-        .env_clear().env("HOME", std::env::var("HOME").unwrap_or_default())
-        .kill_on_drop(true)
-        .output().await.map_err(EngineError::Io)?;
-    if out.status.success() { Ok(()) } else {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.arg("--host").arg(format!("unix://{}", sock.display())).arg("compose").args(args)
+        .env_clear().env("HOME", std::env::var("HOME").unwrap_or_default()).env("PATH", CLI_PATH)
+        .kill_on_drop(true);
+    if let Some(d) = dir { cmd.current_dir(d); }
+    let out = cmd.output().await.map_err(EngineError::Io)?;
+    if out.status.success() { Ok(out) } else {
         Err(EngineError::Compose { code: out.status.code(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
     }
+}
+
+async fn require_project(sock: &Path, project: &str) -> Result<(), EngineError> {
+    let d = connect(sock).await?;
+    if list_projects(&d).await?.iter().any(|p| p.name == project) { Ok(()) } else { Err(EngineError::UnknownProject(project.to_string())) }
+}
+
+/// `compose -p <name> start|stop|restart`. Fails with `UnknownProject` if no container carries the
+/// project label, because `docker compose -p <unknown> stop` exits 0 and would hide the mistake.
+pub async fn project_action(sock: &Path, project: &str, action: ProjectAction) -> Result<(), EngineError> {
+    require_project(sock, project).await?;
+    let verb = match action { ProjectAction::Start => "start", ProjectAction::Stop => "stop", ProjectAction::Restart => "restart" };
+    compose_cli(sock, None, &["-p", project, verb]).await.map(|_| ())
+}
+
+/// File names `docker compose` looks for, in its own order of preference.
+pub const COMPOSE_FILE_NAMES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+
+/// A compose file path, or a directory containing one.
+pub fn resolve_compose_file(path: &Path) -> Result<PathBuf, EngineError> {
+    if path.is_file() { return Ok(path.to_path_buf()); }
+    if path.is_dir() {
+        if let Some(f) = COMPOSE_FILE_NAMES.iter().map(|n| path.join(n)).find(|p| p.is_file()) { return Ok(f); }
+    }
+    Err(EngineError::NoComposeFile(path.display().to_string()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposeFile {
+    /// Absolute path of the compose file.
+    pub path: String,
+    /// Project name as compose resolves it (`name:` or the directory name).
+    pub name: String,
+    pub services: Vec<String>,
+}
+
+/// Validates a compose file with `compose config` (interpolation, `.env`) and reads its name and services.
+pub async fn inspect_compose_file(sock: &Path, path: &Path) -> Result<ComposeFile, EngineError> {
+    let file = resolve_compose_file(path)?;
+    let file = file.canonicalize().map_err(EngineError::Io)?;
+    let dir = file.parent().unwrap_or(Path::new("/"));
+    let f = file.to_string_lossy().into_owned();
+    let out = compose_cli(sock, Some(dir), &["-f", &f, "config", "--format", "json"]).await?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| EngineError::Compose { code: None, stderr: format!("unexpected compose config output: {e}") })?;
+    let name = v["name"].as_str().unwrap_or_default().to_string();
+    let mut services: Vec<String> = v["services"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    services.sort();
+    Ok(ComposeFile { path: f, name, services })
+}
+
+/// `compose -f <file> up -d` in the file's directory (so `.env` and relative paths resolve). Returns the project.
+pub async fn compose_up(sock: &Path, path: &Path) -> Result<ComposeFile, EngineError> {
+    let info = inspect_compose_file(sock, path).await?;
+    let dir = Path::new(&info.path).parent().unwrap_or(Path::new("/")).to_path_buf();
+    compose_cli(sock, Some(&dir), &["-f", &info.path, "up", "-d", "--remove-orphans"]).await?;
+    Ok(info)
+}
+
+/// `compose -p <name> down`: removes the project's containers and networks (volumes are kept).
+pub async fn compose_down(sock: &Path, project: &str) -> Result<(), EngineError> {
+    require_project(sock, project).await?;
+    compose_cli(sock, None, &["-p", project, "down"]).await.map(|_| ())
 }
 
 /// Log lines (stdout and stderr) of one container, following.

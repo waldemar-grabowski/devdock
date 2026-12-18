@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import DevDockBridge
 import DevDockFFI
 
@@ -10,7 +11,9 @@ struct DevDockApp: App {
   private let engine = DevDockEngine()
 
   var body: some Scene {
-    WindowGroup("DevDock") {
+    // A single window: opening a folder or compose file must not spawn another window
+    // (each would handle the open and run `compose up` twice).
+    Window("DevDock", id: "main") {
       ProjectsView(store: store, engine: engine)
         .frame(minWidth: 760, minHeight: 440)
         .task { store.startWatching() }
@@ -18,7 +21,19 @@ struct DevDockApp: App {
   }
 }
 
+extension Notification.Name {
+  /// Posted with a file URL when DevDock is asked to open a compose file or folder.
+  static let devDockOpen = Notification.Name("DevDockOpenComposePath")
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
+  /// Finder "Open With", drag onto the Dock icon, or `open -a DevDock <folder|compose.yaml>`.
+  func application(_ application: NSApplication, open urls: [URL]) {
+    for url in urls where url.isFileURL {
+      NotificationCenter.default.post(name: .devDockOpen, object: url)
+    }
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     // A bare SwiftPM executable (`swift run`) has no bundle and starts as a background app.
     if Bundle.main.bundleIdentifier == nil {
@@ -34,25 +49,66 @@ struct ProjectsView: View {
   @State private var selection: String?
   @State private var container: String?
   @State private var logs = LogTail()
+  @State private var importing = false
+
+  /// Sidebar tags: a project name, or "recent:<path>" for an idle recent compose file.
+  static func recentTag(_ r: RecentProject) -> String { "recent:" + r.path }
 
   var body: some View {
     NavigationSplitView {
-      List(store.projects, id: \.name, selection: $selection) { p in
-        ProjectRow(project: p, busy: store.busy.contains(p.name))
+      List(selection: $selection) {
+        Section("Projects") {
+          ForEach(store.projects, id: \.name) { p in
+            ProjectRow(project: p, busy: store.busy.contains(p.name)).tag(p.name)
+          }
+        }
+        if !store.idleRecents.isEmpty {
+          Section("Recent") {
+            ForEach(store.idleRecents) { r in
+              RecentRow(recent: r, busy: store.busy.contains(r.name))
+                .tag(Self.recentTag(r))
+                .contextMenu {
+                  Button("Up") { up(r.path) }
+                  Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.path)]) }
+                  Divider()
+                  Button("Remove from Recent") { store.forget(r) }
+                }
+            }
+          }
+        }
       }
       .navigationTitle("Projects")
       .safeAreaInset(edge: .bottom) { ConnectionBadge(state: store.connection).padding(8) }
       .overlay {
-        if store.projects.isEmpty, case .connected = store.connection {
-          ContentUnavailableView("No compose projects", systemImage: "shippingbox", description: Text("Run `docker compose up` in a project."))
+        if store.projects.isEmpty, store.idleRecents.isEmpty, case .connected = store.connection {
+          ContentUnavailableView("No compose projects", systemImage: "shippingbox",
+                                 description: Text("Open a compose file or folder, or drop one here."))
         }
       }
     } detail: {
       if let p = store.projects.first(where: { $0.name == selection }) {
         ProjectDetail(project: p, store: store, container: $container, logs: logs)
+      } else if let r = store.idleRecents.first(where: { Self.recentTag($0) == selection }) {
+        RecentDetail(recent: r, busy: store.busy.contains(r.name), up: { up(r.path) }, forget: { store.forget(r) })
       } else {
         ContentUnavailableView("Select a project", systemImage: "sidebar.left")
       }
+    }
+    .toolbar {
+      ToolbarItem {
+        Button { importing = true } label: { Label("Open Compose File…", systemImage: "plus") }
+          .help("Open a compose file or a folder with one, and run docker compose up")
+      }
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.folder, .yaml]) { result in
+      if case .success(let url) = result { up(url.path) }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .devDockOpen)) { note in
+      if let url = note.object as? URL { up(url.path) }
+    }
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first, url.isFileURL else { return false }
+      up(url.path); return true
     }
     .onChange(of: container) { _, id in
       if let id { logs.follow(containerId: id, engine: engine) } else { logs.clear() }
@@ -69,9 +125,71 @@ struct ProjectsView: View {
       }
     }
     .onChange(of: selection) { _, _ in container = nil }
+    .onChange(of: store.projects.map(\.name)) { _, names in
+      // A recent that just came up moves from "Recent" to "Projects": keep it selected.
+      if let sel = selection, sel.hasPrefix("recent:"),
+         let r = store.recents.first(where: { Self.recentTag($0) == sel }), names.contains(r.name) {
+        selection = r.name
+      } else if let sel = selection, !sel.hasPrefix("recent:"), !names.contains(sel),
+                let r = store.recents.first(where: { $0.name == sel }) {
+        selection = Self.recentTag(r)  // went down: follow it into "Recent"
+      }
+    }
     .alert("Docker error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
       Button("OK") { store.lastError = nil }
     } message: { Text(store.lastError ?? "") }
+  }
+}
+
+extension ProjectsView {
+  func up(_ path: String) {
+    Task {
+      if await store.up(path: path), let r = store.recents.first { selection = r.name }
+    }
+  }
+}
+
+struct RecentRow: View {
+  let recent: RecentProject
+  let busy: Bool
+  var body: some View {
+    HStack {
+      Circle().strokeBorder(.secondary).frame(width: 8, height: 8)
+      VStack(alignment: .leading) {
+        Text(recent.name).font(.headline)
+        Text("not running").font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      if busy { ProgressView().controlSize(.small) }
+    }
+  }
+}
+
+struct RecentDetail: View {
+  let recent: RecentProject
+  let busy: Bool
+  let up: () -> Void
+  let forget: () -> Void
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        VStack(alignment: .leading) {
+          Text(recent.name).font(.title2.bold())
+          Text(recent.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        Spacer()
+        if busy { ProgressView().controlSize(.small) }
+        Button("Up", action: up).keyboardShortcut(.defaultAction).disabled(busy)
+      }
+      Text("No containers. **Up** runs `docker compose up -d` in the file's folder.")
+        .foregroundStyle(.secondary)
+      HStack {
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: recent.path)]) }
+        Button("Remove from Recent", role: .destructive, action: forget)
+      }
+      Spacer()
+    }
+    .padding()
   }
 }
 
@@ -99,6 +217,7 @@ struct ProjectDetail: View {
   let store: ProjectsStore
   @Binding var container: String?
   let logs: LogTail
+  @State private var confirmDown = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -115,6 +234,13 @@ struct ProjectDetail: View {
           .disabled(busy || project.running == 0)
         Button("Restart") { Task { await store.perform(.restart, on: project.name) } }
           .disabled(busy)
+        Button("Down…") { confirmDown = true }
+          .disabled(busy)
+          .confirmationDialog("Run docker compose down for \(project.name)?", isPresented: $confirmDown) {
+            Button("Down", role: .destructive) { Task { await store.down(project: project.name) } }
+          } message: {
+            Text("Removes its containers and networks. Volumes are kept. It stays under Recent if you opened it in DevDock.")
+          }
       }
       Table(project.containers, selection: $container) {
         TableColumn("Service", value: \.service)
