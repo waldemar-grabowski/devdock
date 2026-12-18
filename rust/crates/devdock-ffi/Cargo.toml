@@ -11,6 +11,8 @@ crate-type = ["staticlib", "lib"]
 uniffi = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
+devdock-docker = { path = "../devdock-docker" }
+futures-util = { workspace = true }
 
 [[bin]]
 name = "uniffi-bindgen"

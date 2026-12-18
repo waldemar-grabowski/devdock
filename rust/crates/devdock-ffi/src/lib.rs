@@ -12,6 +12,12 @@ pub enum FfiError {
     Internal { message: String },
     #[error("cancelled")]
     Cancelled,
+    #[error("{message}")]
+    Docker { message: String },
+}
+
+impl From<devdock_docker::engine::EngineError> for FfiError {
+    fn from(e: devdock_docker::engine::EngineError) -> Self { FfiError::Docker { message: e.to_string() } }
 }
 
 #[uniffi::export(with_foreign)]
@@ -52,7 +58,7 @@ impl CancelToken {
 
 impl CancelToken {
     fn flag(&self) -> bool { self.cancelled.load(std::sync::atomic::Ordering::SeqCst) }
-    async fn cancelled(&self) {
+    pub(crate) async fn cancelled(&self) {
         let n = self.notify.notified();
         if self.flag() { return; }
         n.await
@@ -99,4 +105,127 @@ impl DevDockEngine {
     }
 
     pub fn panic_now(&self) -> Result<(), FfiError> { guard(|| panic!("spike panic")) }
+}
+
+// ---------------------------------------------------------------- M1 surface
+
+mod m1 {
+use super::*;
+use devdock_docker::engine::{self as eng, Connection, ProjectAction};
+use futures_util::StreamExt;
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContainerInfo { pub id: String, pub name: String, pub service: String, pub state: String, pub status: String }
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionState {
+    Connecting,
+    Connected { socket: String, api_version: String },
+    Disconnected { reason: String, retry_in_ms: u64 },
+}
+
+impl From<eng::Project> for ProjectInfo {
+    fn from(p: eng::Project) -> Self {
+        let running = p.running() as u32;
+        ProjectInfo { name: p.name, working_dir: p.working_dir, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
+            id: c.id, name: c.name, service: c.service, state: c.state, status: c.status }).collect() }
+    }
+}
+impl From<Connection> for ConnectionState {
+    fn from(c: Connection) -> Self { match c {
+        Connection::Connecting => Self::Connecting,
+        Connection::Connected { socket, api_version } => Self::Connected { socket, api_version },
+        Connection::Disconnected { reason, retry_in_ms } => Self::Disconnected { reason, retry_in_ms },
+    } }
+}
+
+#[uniffi::export(with_foreign)]
+pub trait ProjectsListener: Send + Sync {
+    fn on_connection(&self, state: ConnectionState);
+    fn on_projects(&self, projects: Vec<ProjectInfo>);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait LogListener: Send + Sync {
+    fn on_line(&self, line: String);
+    /// Called once when the stream ends; `error` is None on a clean end.
+    fn on_end(&self, error: Option<String>);
+}
+
+/// A running watcher or log follower. Dropping it does not stop it; call `cancel`.
+#[derive(uniffi::Object)]
+pub struct Subscription { handle: tokio::task::AbortHandle }
+
+#[uniffi::export]
+impl Subscription {
+    pub fn cancel(&self) -> Result<(), FfiError> { guard(|| self.handle.abort()) }
+    pub fn is_finished(&self) -> Result<bool, FfiError> { guard(|| self.handle.is_finished()) }
+}
+
+struct Sink(Arc<dyn ProjectsListener>);
+impl eng::WatchSink for Sink {
+    fn connection(&self, s: Connection) { self.0.on_connection(s.into()) }
+    fn projects(&self, p: Vec<eng::Project>) { self.0.on_projects(p.into_iter().map(Into::into).collect()) }
+}
+
+async fn cancellable<T>(cancel: Option<Arc<CancelToken>>, f: impl std::future::Future<Output = Result<T, FfiError>> + Send + 'static) -> Result<T, FfiError>
+where T: Send + 'static {
+    let mut task = runtime().spawn(f);
+    let r = match cancel {
+        None => (&mut task).await,
+        Some(c) => tokio::select! { r = &mut task => r, _ = c.cancelled() => { task.abort(); return Err(FfiError::Cancelled) } },
+    };
+    r.map_err(|e| FfiError::Internal { message: e.to_string() })?
+}
+
+#[uniffi::export]
+impl DevDockEngine {
+    /// Starts watching Docker: connection changes and full project snapshots go to `listener`.
+    /// Reconnects with backoff and resyncs after every reconnect.
+    pub fn watch_projects(&self, listener: Arc<dyn ProjectsListener>) -> Result<Arc<Subscription>, FfiError> {
+        guard(|| {
+            let t = runtime().spawn(eng::watch(Sink(listener), Duration::from_millis(150)));
+            Arc::new(Subscription { handle: t.abort_handle() })
+        })
+    }
+
+    /// One-shot snapshot.
+    pub async fn list_projects(&self, cancel: Option<Arc<CancelToken>>) -> Result<Vec<ProjectInfo>, FfiError> {
+        cancellable(cancel, async {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            Ok(eng::list_projects(&d).await?.into_iter().map(Into::into).collect())
+        }).await
+    }
+
+    pub async fn start_project(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        cancellable(cancel, async move { Ok(eng::project_action(&eng::socket()?, &name, ProjectAction::Start).await?) }).await
+    }
+    pub async fn stop_project(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        cancellable(cancel, async move { Ok(eng::project_action(&eng::socket()?, &name, ProjectAction::Stop).await?) }).await
+    }
+    pub async fn restart_project(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        cancellable(cancel, async move { Ok(eng::project_action(&eng::socket()?, &name, ProjectAction::Restart).await?) }).await
+    }
+
+    /// Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
+    pub fn follow_logs(&self, container_id: String, tail: u32, listener: Arc<dyn LogListener>) -> Result<Arc<Subscription>, FfiError> {
+        guard(|| {
+            let t = runtime().spawn(async move {
+                let d = match eng::socket() {
+                    Ok(s) => match devdock_docker::connect(&s).await { Ok(d) => d, Err(e) => return listener.on_end(Some(e.to_string())) },
+                    Err(e) => return listener.on_end(Some(e.to_string())),
+                };
+                let mut st = Box::pin(eng::follow_logs(&d, &container_id, tail));
+                while let Some(l) = st.next().await {
+                    match l { Ok(l) => listener.on_line(l), Err(e) => return listener.on_end(Some(e.to_string())) }
+                }
+                listener.on_end(None)
+            });
+            Arc::new(Subscription { handle: t.abort_handle() })
+        })
+    }
+}
 }

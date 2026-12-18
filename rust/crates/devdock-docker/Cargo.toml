@@ -6,5 +6,5 @@ publish.workspace = true
 
 [dependencies]
 bollard = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["process"] }
 futures-util = { workspace = true }
