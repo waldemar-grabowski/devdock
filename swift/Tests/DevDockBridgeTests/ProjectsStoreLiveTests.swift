@@ -35,6 +35,7 @@ import DevDockBridge
 
     await store.perform(.stop, on: "no-such-project-devdock")
     print("STORE: unknown project -> \(store.lastError ?? "no error")")
+    #expect(store.lastError?.contains("no compose project named") == true)
     store.lastError = nil
 
     let id = try #require(store.projects.first { $0.name == "sample-compose" }?.containers.first?.id)
