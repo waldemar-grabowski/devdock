@@ -6,7 +6,7 @@ import DevDockBridge
 @Suite(.serialized) struct SpikeTests {
   @MainActor @Test func asyncResultOnMainActor() async throws {
     let engine = DevDockEngine()
-    let r = try await engine.slowEcho(text: "hi", millis: 20)
+    let r = try await engine.slowEcho(text: "hi", millis: 20, cancel: nil)
     MainActor.assertIsolated()
     #expect(r == "hi")
   }
@@ -18,16 +18,26 @@ import DevDockBridge
     catch { Issue.record("wrong error \(error)") }
   }
 
-  /// Records how long an awaiting Task takes to finish after cancel. Does not assert: UniFFI may ignore cancellation.
-  @Test func taskCancellation() async throws {
+  /// Without a token UniFFI ignores Task cancellation (documented baseline).
+  @Test func cancellationIgnoredWithoutToken() async throws {
+    let engine = DevDockEngine()
+    let t = Task { try await engine.slowEcho(text: "x", millis: 500, cancel: nil) }
+    try await Task.sleep(for: .milliseconds(50)); t.cancel()
+    #expect(try await t.value == "x")
+  }
+
+  /// With withRustCancellation, cancelling the Task stops the Rust future promptly.
+  @Test func taskCancellationStopsRust() async throws {
     let engine = DevDockEngine()
     let start = ContinuousClock.now
-    let t = Task { try await engine.slowEcho(text: "x", millis: 2000) }
+    let t = Task { try await withRustCancellation { try await engine.slowEcho(text: "x", millis: 2000, cancel: $0) } }
     try await Task.sleep(for: .milliseconds(50))
     t.cancel()
     let result = await t.result
     let elapsed = ContinuousClock.now - start
     print("CANCEL: finished after \(elapsed), result: \(result)")
+    #expect(elapsed < .milliseconds(500))
+    #expect(throws: FfiError.Cancelled) { try result.get() }
   }
 
   @MainActor @Test func callbacks1000PerSecond() async throws {

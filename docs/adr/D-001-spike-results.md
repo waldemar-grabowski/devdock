@@ -65,3 +65,12 @@ Hours: about 0.4 h wall clock, of which 10 min is the TSan soak.
 
 ## Verdict (macOS run)
 S1 and S2 work on the toolchain with one real gap: Swift Task cancellation does not reach Rust. That is a design item, not a blocker. S3 passes on a second runtime. Go for M1, with cancellation, TSan on the Rust side, and OrbStack/Colima still owed.
+
+## Follow-up (same day): cancellation fixed
+| Item | Result |
+|---|---|
+| Task cancellation stops the Rust future | PASS with explicit token. Async exports take `cancel: Option<Arc<CancelToken>>`; Rust `select!`s on it and aborts the spawned task, returning `FfiError::Cancelled`. Swift `withRustCancellation` (DevDockBridge) cancels the token from `withTaskCancellationHandler`, inheriting caller isolation (`#isolation`) so Swift 6 accepts it. Task ends 55 ms after cancel of a 2 s call (was 2.0 s). Baseline without token still ignores cancellation, kept as a test |
+| TSan 30 s re-run with the new code | PASS, no reports |
+| `xtask check-throwing` | Now syn-based (parses `#[uniffi::export]` impls and fns; constructors exempt). Verified it flags a non-throwing `is_cancelled` |
+| Rule for M1 | Every async export takes a `CancelToken`; Swift calls go through `withRustCancellation` |
+| Still owed | Rust-side TSan (needs a nightly toolchain, not installed), OrbStack/Colima (not installed), reconnect/resync, universal slice, notarization |

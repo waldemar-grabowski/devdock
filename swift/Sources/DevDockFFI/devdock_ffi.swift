@@ -509,6 +509,30 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterString: FfiConverter {
     typealias SwiftType = String
     typealias FfiType = RustBuffer
@@ -555,14 +579,158 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 
+/**
+ * Cancellation handle for async exports. UniFFI's Swift side does not propagate
+ * `Task` cancellation into Rust (D-001), so callers pass one of these and cancel it.
+ */
+public protocol CancelTokenProtocol: AnyObject, Sendable {
+    
+    func cancel() throws 
+    
+    func isCancelled() throws  -> Bool
+    
+}
+/**
+ * Cancellation handle for async exports. UniFFI's Swift side does not propagate
+ * `Task` cancellation into Rust (D-001), so callers pass one of these and cancel it.
+ */
+open class CancelToken: CancelTokenProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_devdock_ffi_fn_clone_canceltoken(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_constructor_canceltoken_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_devdock_ffi_fn_free_canceltoken(handle, $0) }
+    }
+
+    
+
+    
+open func cancel()throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_canceltoken_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+open func isCancelled()throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_canceltoken_is_cancelled(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCancelToken: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = CancelToken
+
+    public static func lift(_ handle: UInt64) throws -> CancelToken {
+        return CancelToken(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: CancelToken) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CancelToken {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: CancelToken, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCancelToken_lift(_ handle: UInt64) throws -> CancelToken {
+    return try FfiConverterTypeCancelToken.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCancelToken_lower(_ value: CancelToken) -> UInt64 {
+    return FfiConverterTypeCancelToken.lower(value)
+}
+
+
+
+
+
+
 public protocol DevDockEngineProtocol: AnyObject, Sendable {
     
     func panicNow() throws 
     
     /**
      * Async export; sleeps on the tokio runtime, then echoes.
+     * Cancelling `cancel` aborts the spawned task and returns `FfiError::Cancelled`.
      */
-    func slowEcho(text: String, millis: UInt64) async throws  -> String
+    func slowEcho(text: String, millis: UInt64, cancel: CancelToken?) async throws  -> String
     
     /**
      * Emits `count` events at `per_second` on a runtime task.
@@ -645,13 +813,14 @@ open func panicNow()throws   {try rustCallWithError(FfiConverterTypeFfiError_lif
     
     /**
      * Async export; sleeps on the tokio runtime, then echoes.
+     * Cancelling `cancel` aborts the spawned task and returns `FfiError::Cancelled`.
      */
-open func slowEcho(text: String, millis: UInt64)async throws  -> String  {
+open func slowEcho(text: String, millis: UInt64, cancel: CancelToken?)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_devdock_ffi_fn_method_devdockengine_slow_echo(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(text),FfiConverterUInt64.lower(millis)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(text),FfiConverterUInt64.lower(millis),FfiConverterOptionTypeCancelToken.lower(cancel)
                 )
             },
             pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
@@ -947,6 +1116,7 @@ enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     
     case Internal(message: String
     )
+    case Cancelled
 
     
 
@@ -979,6 +1149,7 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
         case 1: return .Internal(
             message: try FfiConverterString.read(from: &buf)
             )
+        case 2: return .Cancelled
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -995,6 +1166,10 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
             FfiConverterString.write(message, into: &buf)
             
+        
+        case .Cancelled:
+            writeInt(&buf, Int32(2))
+        
         }
     }
 }
@@ -1012,6 +1187,30 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
 #endif
 @Sendable public func FfiConverterTypeFfiError_lower(_ value: FfiError) -> RustBuffer {
     return FfiConverterTypeFfiError.lower(value)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeCancelToken: FfiConverterRustBuffer {
+    typealias SwiftType = CancelToken?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCancelToken.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCancelToken.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
 }
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
@@ -1077,10 +1276,16 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_canceltoken_cancel() != 9747) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_canceltoken_is_cancelled() != 37804) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_panic_now() != 26717) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_devdock_ffi_checksum_method_devdockengine_slow_echo() != 52873) {
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_slow_echo() != 17310) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_start_events() != 51851) {
@@ -1093,6 +1298,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_eventlistener_on_event() != 13648) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_constructor_canceltoken_new() != 22974) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_constructor_devdockengine_new() != 14134) {
