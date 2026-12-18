@@ -47,6 +47,11 @@ async fn watch_start_stop_logs() {
     engine::project_action(&sock, "sample-compose", ProjectAction::Start).await.unwrap();
     println!("start seen by watcher in {:?}", until_running(&mut rx, 1).await);
 
+    match engine::project_action(&sock, "no-such-project-devdock", ProjectAction::Stop).await {
+        Err(engine::EngineError::UnknownProject(p)) => assert_eq!(p, "no-such-project-devdock"),
+        r => panic!("expected UnknownProject, got {r:?}"),
+    }
+
     let d = devdock_docker::connect(&sock).await.unwrap();
     let p = engine::list_projects(&d).await.unwrap();
     let c = &p.iter().find(|p| p.name == "sample-compose").unwrap().containers[0];

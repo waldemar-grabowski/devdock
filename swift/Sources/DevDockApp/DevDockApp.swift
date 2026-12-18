@@ -5,20 +5,25 @@ import DevDockFFI
 
 @main
 struct DevDockApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @State private var store = ProjectsStore()
   private let engine = DevDockEngine()
-
-  init() {
-    // Needed when launched as a bare SwiftPM executable (no .app bundle).
-    NSApplication.shared.setActivationPolicy(.regular)
-    NSApplication.shared.activate()
-  }
 
   var body: some Scene {
     WindowGroup("DevDock") {
       ProjectsView(store: store, engine: engine)
         .frame(minWidth: 760, minHeight: 440)
         .task { store.startWatching() }
+    }
+  }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    // A bare SwiftPM executable (`swift run`) has no bundle and starts as a background app.
+    if Bundle.main.bundleIdentifier == nil {
+      NSApplication.shared.setActivationPolicy(.regular)
+      NSApplication.shared.activate()
     }
   }
 }
