@@ -30,6 +30,14 @@ public final class ProjectsStore {
        let r = try? JSONDecoder().decode([RecentProject].self, from: data) { recents = r }
   }
 
+  /// The compose file most recently brought up with `up(path:)`; the window selects it.
+  public private(set) var lastOpened: RecentProject?
+
+  public var isConnected: Bool { if case .connected = connection { true } else { false } }
+
+  /// Running containers across all projects (menu-bar badge).
+  public var runningContainers: Int { projects.reduce(0) { $0 + Int($1.running) } }
+
   /// Recent compose files whose project has no containers right now (never up, or `down`).
   public var idleRecents: [RecentProject] {
     let live = Set(projects.map(\.name))
@@ -47,6 +55,7 @@ public final class ProjectsStore {
       busy.insert(info.name); defer { busy.remove(info.name) }
       remember(RecentProject(name: info.name, path: info.path))
       _ = try await withRustCancellation { try await engine.composeUp(path: info.path, cancel: $0) }
+      lastOpened = RecentProject(name: info.name, path: info.path)
       return true
     } catch FfiError.Cancelled {
       return false
