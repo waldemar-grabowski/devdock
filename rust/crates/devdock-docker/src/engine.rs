@@ -56,6 +56,7 @@ pub enum EngineError {
     Docker(bollard::errors::Error),
     Compose { code: Option<i32>, stderr: String },
     Io(std::io::Error),
+    UnknownProject(String),
 }
 
 impl std::fmt::Display for EngineError {
@@ -66,6 +67,7 @@ impl std::fmt::Display for EngineError {
             Self::Docker(e) => write!(f, "docker: {e}"),
             Self::Compose { code, stderr } => write!(f, "docker compose failed ({code:?}): {}", stderr.trim()),
             Self::Io(e) => write!(f, "io: {e}"),
+            Self::UnknownProject(p) => write!(f, "no compose project named '{p}' on this Docker runtime"),
         }
     }
 }
@@ -101,7 +103,13 @@ pub enum ProjectAction { Start, Stop, Restart }
 
 /// `docker --host unix://<sock> compose -p <name> <action>`. The host is passed explicitly
 /// so the CLI talks to the same daemon as the API client, whatever `docker context` is active (D-001 finding 4).
+/// Fails with `UnknownProject` if no container carries the project label, because
+/// `docker compose -p <unknown> stop` exits 0 and would hide the mistake.
 pub async fn project_action(sock: &Path, project: &str, action: ProjectAction) -> Result<(), EngineError> {
+    let d = connect(sock).await?;
+    if !list_projects(&d).await?.iter().any(|p| p.name == project) {
+        return Err(EngineError::UnknownProject(project.to_string()));
+    }
     let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
     let verb = match action { ProjectAction::Start => "start", ProjectAction::Stop => "stop", ProjectAction::Restart => "restart" };
     let out = tokio::process::Command::new(bin)

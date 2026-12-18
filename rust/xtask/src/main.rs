@@ -6,7 +6,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("check-throwing") => check_throwing(),
         Some("apple") => apple(),
-        _ => { eprintln!("usage: cargo xtask <apple|check-throwing>"); exit(2) }
+        Some("app") => { apple(); app() }
+        _ => { eprintln!("usage: cargo xtask <apple|app|check-throwing>"); exit(2) }
     }
 }
 
@@ -65,4 +66,30 @@ fn apple() {
     fs::create_dir_all(dst).unwrap();
     fs::copy(format!("{gen_dir}/devdock_ffi.swift"), format!("{dst}/devdock_ffi.swift")).unwrap();
     println!("ok: target/apple/DevDockRust.xcframework, {dst}/devdock_ffi.swift");
+}
+
+/// M1: `cargo xtask app` builds the SwiftPM executable in release and wraps it in
+/// target/apple/DevDock.app (Info.plist, ad-hoc signature). Not notarized.
+fn app() {
+    run(Command::new("swift").args(["build", "-c", "release", "--product", "DevDockApp", "--package-path", "../swift"]));
+    let app = "target/apple/DevDock.app";
+    let _ = fs::remove_dir_all(app);
+    fs::create_dir_all(format!("{app}/Contents/MacOS")).unwrap();
+    fs::copy("../swift/.build/release/DevDockApp", format!("{app}/Contents/MacOS/DevDock")).unwrap();
+    fs::write(format!("{app}/Contents/Info.plist"), r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>DevDock</string>
+  <key>CFBundleIdentifier</key><string>dev.devdock.DevDock</string>
+  <key>CFBundleName</key><string>DevDock</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+"#).unwrap();
+    run(Command::new("codesign").args(["--force", "--sign", "-", app]));
+    println!("ok: {app}");
 }
