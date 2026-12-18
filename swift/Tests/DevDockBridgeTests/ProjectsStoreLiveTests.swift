@@ -124,4 +124,22 @@ import DevDockBridge
     #expect(script.contains("exec -it '\(c.id)'"))
     #expect(FileManager.default.isExecutableFile(atPath: file.path))
   }
+
+  @Test func statsSampling() async throws {
+    let store = ProjectsStore(engine: DevDockEngine())
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("sample running") { running(store) == 1 }
+    let project = try #require(store.projects.first { $0.name == "sample-compose" })
+    let id = try #require(project.containers.first?.id)
+    store.startStats(intervalMs: 500)
+    let t = try await waitFor("usage", timeout: .seconds(10)) { store.usage[id] != nil }
+    let u = try #require(store.usage[id])
+    print("STORE: first stats after \(t), cpu \(ProjectsStore.formatCPU(u.cpuPercent)) mem \(ProjectsStore.formatBytes(u.memoryBytes))")
+    #expect(u.memoryBytes > 0 && u.memoryLimitBytes >= u.memoryBytes)
+    #expect(store.usage(project: project) != nil)
+    #expect(store.totalUsage != nil)
+    store.stopStats()
+    #expect(store.usage.isEmpty && !store.isSamplingStats)
+  }
 }

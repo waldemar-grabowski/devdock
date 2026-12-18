@@ -33,7 +33,7 @@ struct MenuBarContent: View {
               .foregroundStyle(.secondary).padding(8)
           }
           ForEach(store.projects, id: \.name) { p in
-            MenuProjectRow(name: p.name, detail: "\(p.running)/\(p.containers.count) running",
+            MenuProjectRow(name: p.name, detail: detail(p),
                            running: p.running > 0, busy: store.busy.contains(p.name)) {
               if p.running > 0 {
                 Button("Stop") { Task { await store.perform(.stop, on: p.name) } }
@@ -78,11 +78,26 @@ struct MenuBarContent: View {
       .padding(8)
     }
     .frame(width: 320)
+    .onAppear { store.statsViewerAppeared() }
+    .onDisappear { store.statsViewerDisappeared() }
+  }
+
+  func detail(_ p: ProjectInfo) -> String {
+    var d = "\(p.running)/\(p.containers.count) running"
+    if let u = store.usage(project: p) {
+      d += " · \(ProjectsStore.formatCPU(u.cpuPercent)) CPU · \(ProjectsStore.formatBytes(u.memoryBytes))"
+    }
+    return d
   }
 
   var header: some View {
     HStack {
       Text("DevDock").font(.headline)
+      if let t = store.totalUsage {
+        Text("\(ProjectsStore.formatCPU(t.cpuPercent)) · \(ProjectsStore.formatBytes(t.memoryBytes))")
+          .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          .help("CPU (100% = one core) and memory of all running compose containers")
+      }
       Spacer()
       switch store.connection {
       case .connected(_, let api): Text("API \(api)").font(.caption).foregroundStyle(.secondary)

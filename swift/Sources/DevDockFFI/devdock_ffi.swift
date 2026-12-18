@@ -525,6 +525,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
+    typealias FfiType = Double
+    typealias SwiftType = Double
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Double {
+        return try lift(readDouble(&buf))
+    }
+
+    public static func write(_ value: Double, into buf: inout [UInt8]) {
+        writeDouble(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -804,6 +820,12 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
      * Reconnects with backoff and resyncs after every reconnect.
      */
     func watchProjects(listener: ProjectsListener) throws  -> Subscription
+    
+    /**
+     * Samples CPU and memory of every running compose container every `interval_ms`
+     * (at least 500) until the subscription is cancelled.
+     */
+    func watchStats(intervalMs: UInt32, listener: StatsListener) throws  -> Subscription
     
 }
 open class DevDockEngine: DevDockEngineProtocol, @unchecked Sendable {
@@ -1136,6 +1158,21 @@ open func watchProjects(listener: ProjectsListener)throws  -> Subscription  {
     uniffi_devdock_ffi_fn_method_devdockengine_watch_projects(
             self.uniffiCloneHandle(),
         FfiConverterTypeProjectsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Samples CPU and memory of every running compose container every `interval_ms`
+     * (at least 500) until the subscription is cancelled.
+     */
+open func watchStats(intervalMs: UInt32, listener: StatsListener)throws  -> Subscription  {
+    return try  FfiConverterTypeSubscription_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_devdockengine_watch_stats(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(intervalMs),
+        FfiConverterTypeStatsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -1869,6 +1906,212 @@ public func FfiConverterTypeProjectsListener_lift(_ handle: UInt64) throws -> Pr
 
 
 
+public protocol StatsListener: AnyObject, Sendable {
+    
+    /**
+     * Every running compose container's usage; containers not listed are not running.
+     */
+    func onStats(usage: [ContainerUsage]) 
+    
+}
+open class StatsListenerImpl: StatsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_devdock_ffi_fn_clone_statslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_devdock_ffi_fn_free_statslistener(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Every running compose container's usage; containers not listed are not running.
+     */
+open func onStats(usage: [ContainerUsage])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_statslistener_on_stats(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeContainerUsage.lower(usage),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceStatsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceStatsListener = UniffiVTableCallbackInterfaceStatsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeStatsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface StatsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeStatsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface StatsListener: handle missing in uniffiClone")
+            }
+        },
+        onStats: { (
+            uniffiHandle: UInt64,
+            usage: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let usage = usage
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeStatsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onStats(
+                     usage: try FfiConverterSequenceTypeContainerUsage.lift(usage)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceStatsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceStatsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitStatsListener() {
+    uniffi_devdock_ffi_fn_init_callback_vtable_statslistener(UniffiCallbackInterfaceStatsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStatsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<StatsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = StatsListener
+
+    public static func lift(_ handle: UInt64) throws -> StatsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return StatsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: StatsListener) -> UInt64 {
+         if let rustImpl = value as? StatsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StatsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: StatsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStatsListener_lift(_ handle: UInt64) throws -> StatsListener {
+    return try FfiConverterTypeStatsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStatsListener_lower(_ value: StatsListener) -> UInt64 {
+    return FfiConverterTypeStatsListener.lower(value)
+}
+
+
+
+
+
+
 /**
  * A running watcher or log follower. Dropping it does not stop it; call `cancel`.
  */
@@ -2121,6 +2364,77 @@ public func FfiConverterTypeContainerInfo_lift(_ buf: RustBuffer) throws -> Cont
 #endif
 @Sendable public func FfiConverterTypeContainerInfo_lower(_ value: ContainerInfo) -> RustBuffer {
     return FfiConverterTypeContainerInfo.lower(value)
+}
+
+
+/**
+ * CPU and memory of one running container.
+ */
+public struct ContainerUsage: Equatable, Hashable {
+    public var id: String
+    /**
+     * Percent of one CPU (200 = two cores), like `docker stats`.
+     */
+    public var cpuPercent: Double
+    public var memoryBytes: UInt64
+    public var memoryLimitBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * Percent of one CPU (200 = two cores), like `docker stats`.
+         */cpuPercent: Double, memoryBytes: UInt64, memoryLimitBytes: UInt64) {
+        self.id = id
+        self.cpuPercent = cpuPercent
+        self.memoryBytes = memoryBytes
+        self.memoryLimitBytes = memoryLimitBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContainerUsage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContainerUsage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContainerUsage {
+        return
+            try ContainerUsage(
+                id: FfiConverterString.read(from: &buf), 
+                cpuPercent: FfiConverterDouble.read(from: &buf), 
+                memoryBytes: FfiConverterUInt64.read(from: &buf), 
+                memoryLimitBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContainerUsage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterDouble.write(value.cpuPercent, into: &buf)
+        FfiConverterUInt64.write(value.memoryBytes, into: &buf)
+        FfiConverterUInt64.write(value.memoryLimitBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContainerUsage_lift(_ buf: RustBuffer) throws -> ContainerUsage {
+    return try FfiConverterTypeContainerUsage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeContainerUsage_lower(_ value: ContainerUsage) -> RustBuffer {
+    return FfiConverterTypeContainerUsage.lower(value)
 }
 
 
@@ -2458,6 +2772,31 @@ fileprivate struct FfiConverterSequenceTypeContainerInfo: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeContainerUsage: FfiConverterRustBuffer {
+    typealias SwiftType = [ContainerUsage]
+
+    public static func write(_ value: [ContainerUsage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeContainerUsage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ContainerUsage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ContainerUsage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeContainerUsage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectInfo: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectInfo]
 
@@ -2603,6 +2942,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_watch_projects() != 49991) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_watch_stats() != 26464) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_eventlistener_on_event() != 13648) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2616,6 +2958,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_projectslistener_on_projects() != 29688) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_statslistener_on_stats() != 8235) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_subscription_cancel() != 3392) {
@@ -2634,6 +2979,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitEventListener()
     uniffiCallbackInitLogListener()
     uniffiCallbackInitProjectsListener()
+    uniffiCallbackInitStatsListener()
     return InitializationResult.ok
 }()
 
