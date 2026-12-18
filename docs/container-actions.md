@@ -16,7 +16,8 @@ Option (a) from the project thread ("Ok go", 2026-12-18).
 | Rust live: generated shell command run under `script` (TTY); typed `echo DEVDOCK-$((40+2)) $0` and got `DEVDOCK-42 sh` (busybox has no bash, so it fell back) | PASS |
 | Swift live (TSan, no reports): container stop/start through the store reflected in 84/184 ms; unknown id error; `openShell` writes an executable `.command` with the right `exec -it` (Terminal stubbed) | PASS, 8/8 |
 | App: selecting a container shows the row with Stop / Restart / Open Shell | PASS (seen in a fresh process) |
-| App: clicking Stop/Restart/Open Shell by hand, right-click menu | NOT DONE: the Mac's screen locked during the hand test |
+| App by hand (after unlock): container Stop → exited, row offers only Start; Start → running, logs resume; Open Shell → Terminal runs `docker exec` on the same socket, `sh` appears in `docker top` | PASS |
+| App: Restart button and right-click menu by hand | NOT DONE (Restart covered by Rust live test; menu uses the same view) |
 
 ## Notes
 - On the first hand-test attempt the button row didn't appear. A fresh launch of the same build showed it, so the first window most likely belonged to an older DevDock process. Not reproduced.
