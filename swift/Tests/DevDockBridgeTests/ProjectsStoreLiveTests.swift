@@ -70,6 +70,10 @@ import DevDockBridge
     #expect(store.recents.first?.path.hasSuffix("/compose.yaml") == true)
     print("STORE: up reflected \(try await waitFor("running") { store.projects.first { $0.name == name }?.running == 1 })")
     #expect(store.idleRecents.isEmpty)
+    #expect(store.lastOpened?.name == name)
+    #expect(store.isConnected)
+    #expect(store.runningContainers == store.projects.reduce(0) { $0 + Int($1.running) })
+    #expect(store.runningContainers >= 1)
 
     await store.down(project: name)
     #expect(store.lastError == nil)

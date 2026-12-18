@@ -7,8 +7,17 @@ import DevDockFFI
 @main
 struct DevDockApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-  @State private var store = ProjectsStore()
+  @State private var store: ProjectsStore
+  @AppStorage(Prefs.showMenuBarIcon) private var showMenuBarIcon = true
   private let engine = DevDockEngine()
+
+  init() {
+    // The store lives as long as the app (window and menu bar share it) and watches from launch,
+    // so the menu bar is live even when the window was never opened.
+    let store = ProjectsStore()
+    store.startWatching()
+    _store = State(initialValue: store)
+  }
 
   var body: some Scene {
     // A single window: opening a folder or compose file must not spawn another window
@@ -16,25 +25,50 @@ struct DevDockApp: App {
     Window("DevDock", id: "main") {
       ProjectsView(store: store, engine: engine)
         .frame(minWidth: 760, minHeight: 440)
-        .task { store.startWatching() }
+        .onAppear { delegate.onOpen = { url in Task { await store.up(path: url.path) } } }
     }
+    MenuBarExtra(isInserted: $showMenuBarIcon) {
+      MenuBarContent(store: store)
+    } label: {
+      MenuBarLabel(running: store.runningContainers, connected: store.isConnected)
+        // The window may never open in menu-bar mode, so the label wires up "Open With" too.
+        .onAppear { delegate.onOpen = { url in Task { await store.up(path: url.path) } } }
+    }
+    .menuBarExtraStyle(.window)
+    Settings { SettingsView() }
   }
 }
 
-extension Notification.Name {
-  /// Posted with a file URL when DevDock is asked to open a compose file or folder.
-  static let devDockOpen = Notification.Name("DevDockOpenComposePath")
+enum Prefs {
+  static let showMenuBarIcon = "showMenuBarIcon"
+  static let showDockIcon = "showDockIcon"
+
+  /// Hiding the Dock icon makes DevDock a menu-bar app (`.accessory`).
+  @MainActor static func applyDockIcon(_ show: Bool) {
+    guard Bundle.main.bundleIdentifier != nil else { return }  // bare `swift run` stays regular
+    NSApplication.shared.setActivationPolicy(show ? .regular : .accessory)
+  }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+  /// Set by the app once the store exists; opens that arrive earlier are queued.
+  @MainActor var onOpen: ((URL) -> Void)? {
+    didSet { if let onOpen { pending.forEach(onOpen); pending = [] } }
+  }
+  @MainActor private var pending: [URL] = []
+
   /// Finder "Open With", drag onto the Dock icon, or `open -a DevDock <folder|compose.yaml>`.
-  func application(_ application: NSApplication, open urls: [URL]) {
+  @MainActor func application(_ application: NSApplication, open urls: [URL]) {
     for url in urls where url.isFileURL {
-      NotificationCenter.default.post(name: .devDockOpen, object: url)
+      if let onOpen { onOpen(url) } else { pending.append(url) }
     }
   }
 
-  func applicationDidFinishLaunching(_ notification: Notification) {
+  /// Closing the window keeps DevDock running in the menu bar.
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+  @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+    Prefs.applyDockIcon(UserDefaults.standard.object(forKey: Prefs.showDockIcon) as? Bool ?? true)
     // A bare SwiftPM executable (`swift run`) has no bundle and starts as a background app.
     if Bundle.main.bundleIdentifier == nil {
       NSApplication.shared.setActivationPolicy(.regular)
@@ -103,9 +137,7 @@ struct ProjectsView: View {
     .fileImporter(isPresented: $importing, allowedContentTypes: [.folder, .yaml]) { result in
       if case .success(let url) = result { up(url.path) }
     }
-    .onReceive(NotificationCenter.default.publisher(for: .devDockOpen)) { note in
-      if let url = note.object as? URL { up(url.path) }
-    }
+    .onChange(of: store.lastOpened) { _, r in if let r { selection = r.name } }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first, url.isFileURL else { return false }
       up(url.path); return true
@@ -143,9 +175,7 @@ struct ProjectsView: View {
 
 extension ProjectsView {
   func up(_ path: String) {
-    Task {
-      if await store.up(path: path), let r = store.recents.first { selection = r.name }
-    }
+    Task { await store.up(path: path) }  // selection follows via store.lastOpened
   }
 }
 
