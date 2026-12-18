@@ -1,0 +1,13 @@
+[package]
+name = "devdock-ffi"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+uniffi = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }

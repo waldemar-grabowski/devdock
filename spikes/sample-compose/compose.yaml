@@ -1,0 +1,5 @@
+name: sample-compose
+services:
+  web:
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do echo tick; sleep 1; done"]
