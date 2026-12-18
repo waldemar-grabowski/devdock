@@ -758,9 +758,24 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func version() throws  -> String
     
     /**
+     * `compose down` for a running or stopped project (containers and networks; volumes are kept).
+     */
+    func composeDown(name: String, cancel: CancelToken?) async throws 
+    
+    /**
+     * `compose up -d` for a compose file or folder; returns what was started.
+     */
+    func composeUp(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
+    
+    /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
     func followLogs(containerId: String, tail: UInt32, listener: LogListener) throws  -> Subscription
+    
+    /**
+     * Validates a compose file (or a folder containing one) and returns its project name and services.
+     */
+    func inspectComposeFile(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
     
     /**
      * One-shot snapshot.
@@ -901,6 +916,44 @@ open func version()throws  -> String  {
 }
     
     /**
+     * `compose down` for a running or stopped project (containers and networks; volumes are kept).
+     */
+open func composeDown(name: String, cancel: CancelToken?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_compose_down(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_void,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_void,
+            freeFunc: ffi_devdock_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * `compose up -d` for a compose file or folder; returns what was started.
+     */
+open func composeUp(path: String, cancel: CancelToken?)async throws  -> ComposeFileInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_compose_up(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeComposeFileInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
 open func followLogs(containerId: String, tail: UInt32, listener: LogListener)throws  -> Subscription  {
@@ -913,6 +966,25 @@ open func followLogs(containerId: String, tail: UInt32, listener: LogListener)th
         FfiConverterTypeLogListener_lower(listener),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Validates a compose file (or a folder containing one) and returns its project name and services.
+     */
+open func inspectComposeFile(path: String, cancel: CancelToken?)async throws  -> ComposeFileInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_inspect_compose_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeComposeFileInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
 }
     
     /**
@@ -1856,6 +1928,64 @@ public func FfiConverterTypeSubscription_lift(_ handle: UInt64) throws -> Subscr
 
 
 
+public struct ComposeFileInfo: Equatable, Hashable {
+    public var path: String
+    public var name: String
+    public var services: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, name: String, services: [String]) {
+        self.path = path
+        self.name = name
+        self.services = services
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ComposeFileInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeComposeFileInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ComposeFileInfo {
+        return
+            try ComposeFileInfo(
+                path: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                services: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ComposeFileInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterSequenceString.write(value.services, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeComposeFileInfo_lift(_ buf: RustBuffer) throws -> ComposeFileInfo {
+    return try FfiConverterTypeComposeFileInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeComposeFileInfo_lower(_ value: ComposeFileInfo) -> RustBuffer {
+    return FfiConverterTypeComposeFileInfo.lower(value)
+}
+
+
 public struct ContainerInfo: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -2206,6 +2336,31 @@ fileprivate struct FfiConverterOptionTypeCancelToken: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeContainerInfo: FfiConverterRustBuffer {
     typealias SwiftType = [ContainerInfo]
 
@@ -2337,7 +2492,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_version() != 36398) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_down() != 61251) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_up() != 61833) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_follow_logs() != 13127) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_compose_file() != 52084) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_projects() != 60401) {

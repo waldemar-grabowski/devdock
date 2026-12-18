@@ -142,6 +142,13 @@ impl From<Connection> for ConnectionState {
     } }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ComposeFileInfo { pub path: String, pub name: String, pub services: Vec<String> }
+
+impl From<eng::ComposeFile> for ComposeFileInfo {
+    fn from(c: eng::ComposeFile) -> Self { ComposeFileInfo { path: c.path, name: c.name, services: c.services } }
+}
+
 #[uniffi::export(with_foreign)]
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
@@ -208,6 +215,21 @@ impl DevDockEngine {
     }
     pub async fn restart_project(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
         cancellable(cancel, async move { Ok(eng::project_action(&eng::socket()?, &name, ProjectAction::Restart).await?) }).await
+    }
+
+    /// Validates a compose file (or a folder containing one) and returns its project name and services.
+    pub async fn inspect_compose_file(&self, path: String, cancel: Option<Arc<CancelToken>>) -> Result<ComposeFileInfo, FfiError> {
+        cancellable(cancel, async move { Ok(eng::inspect_compose_file(&eng::socket()?, std::path::Path::new(&path)).await?.into()) }).await
+    }
+
+    /// `compose up -d` for a compose file or folder; returns what was started.
+    pub async fn compose_up(&self, path: String, cancel: Option<Arc<CancelToken>>) -> Result<ComposeFileInfo, FfiError> {
+        cancellable(cancel, async move { Ok(eng::compose_up(&eng::socket()?, std::path::Path::new(&path)).await?.into()) }).await
+    }
+
+    /// `compose down` for a running or stopped project (containers and networks; volumes are kept).
+    pub async fn compose_down(&self, name: String, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
+        cancellable(cancel, async move { Ok(eng::compose_down(&eng::socket()?, &name).await?) }).await
     }
 
     /// Follows a container's logs (last `tail` lines first) until cancelled or the container stops.

@@ -13,11 +13,85 @@ public final class ProjectsStore {
   public private(set) var busy: Set<String> = []
   public var lastError: String?
 
+  /// Compose files opened in DevDock, most recent first (persisted).
+  public private(set) var recents: [RecentProject] = []
+
   private let engine: DevDockEngine
+  private let defaults: UserDefaults
   private var subscription: Subscription?
   private var pump: Task<Void, Never>?
+  static let recentsKey = "recentComposeFiles"
+  public static let recentsLimit = 10
 
-  public init(engine: DevDockEngine = DevDockEngine()) { self.engine = engine }
+  public init(engine: DevDockEngine = DevDockEngine(), defaults: UserDefaults = .standard) {
+    self.engine = engine
+    self.defaults = defaults
+    if let data = defaults.data(forKey: Self.recentsKey),
+       let r = try? JSONDecoder().decode([RecentProject].self, from: data) { recents = r }
+  }
+
+  /// Recent compose files whose project has no containers right now (never up, or `down`).
+  public var idleRecents: [RecentProject] {
+    let live = Set(projects.map(\.name))
+    return recents.filter { !live.contains($0.name) }
+  }
+
+  /// `compose up -d` for a compose file or a folder with one; remembers it in `recents`.
+  /// Returns false and sets `lastError` on failure.
+  @discardableResult
+  public func up(path: String) async -> Bool {
+    let engine = self.engine
+    do {
+      let info = try await withRustCancellation { try await engine.inspectComposeFile(path: path, cancel: $0) }
+      guard !busy.contains(info.name) else { return false }  // already being brought up or down
+      busy.insert(info.name); defer { busy.remove(info.name) }
+      remember(RecentProject(name: info.name, path: info.path))
+      _ = try await withRustCancellation { try await engine.composeUp(path: info.path, cancel: $0) }
+      return true
+    } catch FfiError.Cancelled {
+      return false
+    } catch {
+      lastError = Self.describe(error); return false
+    }
+  }
+
+  /// `compose down`: removes the project's containers and networks; volumes are kept.
+  public func down(project: String) async {
+    busy.insert(project); defer { busy.remove(project) }
+    let engine = self.engine
+    do {
+      try await withRustCancellation { try await engine.composeDown(name: project, cancel: $0) }
+    } catch FfiError.Cancelled {
+    } catch {
+      lastError = Self.describe(error)
+    }
+  }
+
+  /// User-facing text for an FFI error (no Swift enum dump).
+  public static func describe(_ error: any Error) -> String {
+    switch error {
+    case FfiError.Docker(let m): return m
+    case FfiError.Internal(let m): return "Internal error: \(m)"
+    case FfiError.Cancelled: return "Cancelled"
+    default: return error.localizedDescription
+    }
+  }
+
+  public func forget(_ recent: RecentProject) {
+    recents.removeAll { $0 == recent }
+    save()
+  }
+
+  func remember(_ r: RecentProject) {
+    recents.removeAll { $0.path == r.path || $0.name == r.name }
+    recents.insert(r, at: 0)
+    if recents.count > Self.recentsLimit { recents.removeLast(recents.count - Self.recentsLimit) }
+    save()
+  }
+
+  private func save() {
+    if let data = try? JSONEncoder().encode(recents) { defaults.set(data, forKey: Self.recentsKey) }
+  }
 
   public var isWatching: Bool { subscription != nil }
 
@@ -29,7 +103,7 @@ public final class ProjectsStore {
     do {
       subscription = try engine.watchProjects(listener: WatchListener(cont))
     } catch {
-      lastError = "\(error)"; cont.finish(); return
+      lastError = Self.describe(error); cont.finish(); return
     }
     pump = Task { [weak self] in
       for await e in stream {
@@ -61,9 +135,17 @@ public final class ProjectsStore {
       }
     } catch FfiError.Cancelled {
     } catch {
-      lastError = "\(error)"
+      lastError = Self.describe(error)
     }
   }
+}
+
+public struct RecentProject: Codable, Hashable, Sendable, Identifiable {
+  public let name: String
+  /// Absolute path of the compose file.
+  public let path: String
+  public var id: String { path }
+  public init(name: String, path: String) { self.name = name; self.path = path }
 }
 
 enum WatchEvent: Sendable { case connection(ConnectionState), projects([ProjectInfo]) }
