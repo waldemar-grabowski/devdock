@@ -50,10 +50,16 @@ fn run(cmd: &mut Command) {
 
 /// S2: static lib -> UniFFI Swift bindings -> xcframework. Run from rust/ on macOS with Xcode.
 fn apple() {
-    let lib = "target/aarch64-apple-darwin/release/libdevdock_ffi.a";
-    run(Command::new("cargo").args(["build", "-p", "devdock-ffi", "--release", "--target", "aarch64-apple-darwin"]));
+    // M2: universal (arm64 + x86_64) static lib, joined with lipo.
+    for t in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        run(Command::new("cargo").args(["build", "-p", "devdock-ffi", "--release", "--target", t]));
+    }
     let gen_dir = "target/apple/gen";
     let _ = fs::remove_dir_all("target/apple");
+    fs::create_dir_all("target/apple/universal").unwrap();
+    let lib = "target/apple/universal/libdevdock_ffi.a";
+    run(Command::new("lipo").args(["-create", "target/aarch64-apple-darwin/release/libdevdock_ffi.a",
+        "target/x86_64-apple-darwin/release/libdevdock_ffi.a", "-output", lib]));
     run(Command::new("cargo").args(["run", "-q", "-p", "devdock-ffi", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
         "generate", "--library", lib, "--language", "swift", "--out-dir", gen_dir]));
     let hdrs = "target/apple/headers";
@@ -71,19 +77,25 @@ fn apple() {
 /// M1: `cargo xtask app` builds the SwiftPM executable in release and wraps it in
 /// target/apple/DevDock.app (Info.plist, ad-hoc signature). Not notarized.
 fn app() {
-    run(Command::new("swift").args(["build", "-c", "release", "--product", "DevDockApp", "--package-path", "../swift"]));
+    let swift_args = ["build", "-c", "release", "--arch", "arm64", "--arch", "x86_64", "--product", "DevDockApp", "--package-path", "../swift"];
+    run(Command::new("swift").args(swift_args));
+    let bin_dir = Command::new("swift").args(swift_args).arg("--show-bin-path").output().expect("swift");
+    let bin = format!("{}/DevDockApp", String::from_utf8_lossy(&bin_dir.stdout).trim());
     let app = "target/apple/DevDock.app";
     let _ = fs::remove_dir_all(app);
     fs::create_dir_all(format!("{app}/Contents/MacOS")).unwrap();
-    fs::copy("../swift/.build/release/DevDockApp", format!("{app}/Contents/MacOS/DevDock")).unwrap();
+    fs::copy(&bin, format!("{app}/Contents/MacOS/DevDock")).unwrap();
+    fs::create_dir_all(format!("{app}/Contents/Resources")).unwrap();
+    make_icon(&format!("{app}/Contents/Resources/DevDock.icns"));
     fs::write(format!("{app}/Contents/Info.plist"), r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>DevDock</string>
   <key>CFBundleIdentifier</key><string>dev.devdock.DevDock</string>
   <key>CFBundleName</key><string>DevDock</string>
+  <key>CFBundleIconFile</key><string>DevDock</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -92,4 +104,13 @@ fn app() {
 "#).unwrap();
     run(Command::new("codesign").args(["--force", "--sign", "-", app]));
     println!("ok: {app}");
+}
+
+/// Renders the app icon from assets/icon.swift (AppKit drawing) into an .icns via iconutil.
+fn make_icon(out: &str) {
+    let set = "target/apple/DevDock.iconset";
+    let _ = fs::remove_dir_all(set);
+    fs::create_dir_all(set).unwrap();
+    run(Command::new("swift").args(["../assets/icon.swift", set]));
+    run(Command::new("iconutil").args(["-c", "icns", set, "-o", out]));
 }
