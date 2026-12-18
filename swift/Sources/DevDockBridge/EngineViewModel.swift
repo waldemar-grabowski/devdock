@@ -15,7 +15,7 @@ final class EngineViewModel {
   private let engine = DevDockEngine()
 
   func run() async {
-    echo = (try? await engine.slowEcho(text: "hi", millis: 50)) ?? "error"
+    echo = (try? await withRustCancellation { try await engine.slowEcho(text: "hi", millis: 50, cancel: $0) }) ?? "error"
     do { try engine.panicNow() } catch FfiError.Internal(let m) { echo += " / caught: \(m)" } catch {}
     let (stream, cont) = AsyncStream<UInt64>.makeStream()
     try? engine.subscribe(listener: StreamListener(cont))

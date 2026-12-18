@@ -10,17 +10,34 @@ fn main() {
     }
 }
 
+/// Parses lib.rs with syn: every `pub fn` in an `#[uniffi::export]` impl, and every
+/// exported free fn, must return `Result<..>`. Constructors are exempt.
 fn check_throwing() {
     let src = fs::read_to_string("crates/devdock-ffi/src/lib.rs").expect("run from rust/");
-    let mut in_export = false; let mut bad = vec![];
-    for (i, l) in src.lines().enumerate() {
-        let t = l.trim();
-        if t.starts_with("#[uniffi::export") { in_export = true; continue; }
-        if in_export && t.starts_with("pub ") && t.contains("fn ") && !t.contains("Result<") && !t.contains("fn new(") {
-            bad.push((i + 1, t.to_string()));
+    let file = syn::parse_file(&src).expect("parse lib.rs");
+    let is_export = |attrs: &[syn::Attribute]| attrs.iter().any(|a| {
+        let p = a.path(); p.segments.len() == 2 && p.segments[0].ident == "uniffi" && p.segments[1].ident == "export"
+    });
+    let is_ctor = |attrs: &[syn::Attribute]| attrs.iter().any(|a| a.path().segments.last().is_some_and(|s| s.ident == "constructor"));
+    let returns_result = |sig: &syn::Signature| match &sig.output {
+        syn::ReturnType::Type(_, t) => matches!(&**t, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result")),
+        syn::ReturnType::Default => false,
+    };
+    let mut bad = vec![];
+    for item in &file.items {
+        match item {
+            syn::Item::Impl(i) if is_export(&i.attrs) => for it in &i.items {
+                if let syn::ImplItem::Fn(f) = it {
+                    if matches!(f.vis, syn::Visibility::Public(_)) && !is_ctor(&f.attrs) && !returns_result(&f.sig) {
+                        bad.push(f.sig.ident.to_string());
+                    }
+                }
+            },
+            syn::Item::Fn(f) if is_export(&f.attrs) && !returns_result(&f.sig) => bad.push(f.sig.ident.to_string()),
+            _ => {}
         }
     }
-    if bad.is_empty() { println!("ok: all exports throw"); } else { for b in bad { eprintln!("non-throwing export, line {}: {}", b.0, b.1); } exit(1) }
+    if bad.is_empty() { println!("ok: all exports throw"); } else { for b in bad { eprintln!("non-throwing export: {b}"); } exit(1) }
 }
 
 fn run(cmd: &mut Command) {

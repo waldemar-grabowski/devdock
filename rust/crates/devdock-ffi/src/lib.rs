@@ -10,6 +10,8 @@ uniffi::setup_scaffolding!();
 pub enum FfiError {
     #[error("internal error: {message}")]
     Internal { message: String },
+    #[error("cancelled")]
+    Cancelled,
 }
 
 #[uniffi::export(with_foreign)]
@@ -30,6 +32,33 @@ fn guard<T>(f: impl FnOnce() -> T) -> Result<T, FfiError> {
     })
 }
 
+/// Cancellation handle for async exports. UniFFI's Swift side does not propagate
+/// `Task` cancellation into Rust (D-001), so callers pass one of these and cancel it.
+#[derive(uniffi::Object, Default)]
+pub struct CancelToken {
+    cancelled: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+#[uniffi::export]
+impl CancelToken {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> { Arc::new(Self::default()) }
+    pub fn cancel(&self) -> Result<(), FfiError> {
+        guard(|| { self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst); self.notify.notify_waiters(); })
+    }
+    pub fn is_cancelled(&self) -> Result<bool, FfiError> { guard(|| self.flag()) }
+}
+
+impl CancelToken {
+    fn flag(&self) -> bool { self.cancelled.load(std::sync::atomic::Ordering::SeqCst) }
+    async fn cancelled(&self) {
+        let n = self.notify.notified();
+        if self.flag() { return; }
+        n.await
+    }
+}
+
 #[derive(uniffi::Object, Default)]
 pub struct DevDockEngine {
     listener: Mutex<Option<Arc<dyn EventListener>>>,
@@ -43,9 +72,16 @@ impl DevDockEngine {
     pub fn version(&self) -> Result<String, FfiError> { guard(|| "0.0.0-spike".to_string()) }
 
     /// Async export; sleeps on the tokio runtime, then echoes.
-    pub async fn slow_echo(&self, text: String, millis: u64) -> Result<String, FfiError> {
-        runtime().spawn(async move { tokio::time::sleep(Duration::from_millis(millis)).await; text })
-            .await.map_err(|e| FfiError::Internal { message: e.to_string() })
+    /// Cancelling `cancel` aborts the spawned task and returns `FfiError::Cancelled`.
+    pub async fn slow_echo(&self, text: String, millis: u64, cancel: Option<Arc<CancelToken>>) -> Result<String, FfiError> {
+        let mut task = runtime().spawn(async move { tokio::time::sleep(Duration::from_millis(millis)).await; text });
+        let Some(c) = cancel else {
+            return task.await.map_err(|e| FfiError::Internal { message: e.to_string() });
+        };
+        tokio::select! {
+            r = &mut task => r.map_err(|e| FfiError::Internal { message: e.to_string() }),
+            _ = c.cancelled() => { task.abort(); Err(FfiError::Cancelled) }
+        }
     }
 
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) -> Result<(), FfiError> {
