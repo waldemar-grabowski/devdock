@@ -46,3 +46,5 @@ pub fn compose(bin: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> s
     Command::new(bin).arg("compose").args(args).current_dir(dir).env_clear()
         .env("HOME", std::env::var("HOME").unwrap_or_default()).output()
 }
+
+pub mod engine;

@@ -24,7 +24,8 @@ fn check_throwing() {
         syn::ReturnType::Default => false,
     };
     let mut bad = vec![];
-    for item in &file.items {
+    let mut stack: Vec<&syn::Item> = file.items.iter().collect();
+    while let Some(item) = stack.pop() {
         match item {
             syn::Item::Impl(i) if is_export(&i.attrs) => for it in &i.items {
                 if let syn::ImplItem::Fn(f) = it {
@@ -34,6 +35,7 @@ fn check_throwing() {
                 }
             },
             syn::Item::Fn(f) if is_export(&f.attrs) && !returns_result(&f.sig) => bad.push(f.sig.ident.to_string()),
+            syn::Item::Mod(m) => if let Some((_, items)) = &m.content { stack.extend(items.iter()) },
             _ => {}
         }
     }
