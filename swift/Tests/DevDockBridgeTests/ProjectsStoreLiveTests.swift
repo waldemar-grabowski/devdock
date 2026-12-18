@@ -94,4 +94,34 @@ import DevDockBridge
     #expect(store.recents.isEmpty)
     try? FileManager.default.removeItem(at: dir)
   }
+
+  @Test func containerActionsAndShell() async throws {
+    let store = ProjectsStore(engine: DevDockEngine())
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("sample running") { running(store) == 1 }
+    let c = try #require(store.projects.first { $0.name == "sample-compose" }?.containers.first)
+    func state() -> String? { store.projects.flatMap(\.containers).first { $0.id == c.id }?.state }
+
+    await store.perform(.stop, container: c.id)
+    #expect(store.lastError == nil)
+    print("STORE: container stop reflected \(try await waitFor("exited", timeout: .seconds(30)) { state() == "exited" })")
+    await store.perform(.start, container: c.id)
+    print("STORE: container start reflected \(try await waitFor("running") { state() == "running" })")
+    await store.perform(.stop, container: "deadbeef")
+    #expect(store.lastError?.contains("no compose container") == true)
+    store.lastError = nil
+
+    var opened: URL?
+    let original = ProjectsStore.openInTerminal
+    ProjectsStore.openInTerminal = { opened = $0; return true }
+    defer { ProjectsStore.openInTerminal = original }
+    store.openShell(container: c.id, name: c.name)
+    let file = try #require(opened)
+    let script = try String(contentsOf: file, encoding: .utf8)
+    print("STORE: shell file \(file.lastPathComponent)")
+    #expect(file.pathExtension == "command")
+    #expect(script.contains("exec -it '\(c.id)'"))
+    #expect(FileManager.default.isExecutableFile(atPath: file.path))
+  }
 }
