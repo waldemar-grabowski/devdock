@@ -14,4 +14,4 @@
 | Settings window renders; Dock toggle off → `lsappinfo` type `UIElement`, on → `Foreground`; saved in defaults | PASS (by hand) |
 | Close the main window → process keeps running | PASS |
 | `open -a DevDock spikes/sample-compose` with the window closed → project up, one window | PASS |
-| Menu-bar icon and panel | NOT VERIFIED. The icon was not visible on this Mac's menu bar, which is full (hidden-items chevron, notch). Scripts can't list menu-bar items without Accessibility permission. Needs a look by hand |
+| Menu-bar icon and panel | PASS, confirmed by Waldemar by hand. It was hidden at first only because the menu bar was full (notch, hidden-items chevron). DevDock is allowed in System Settings → Menu Bar |
