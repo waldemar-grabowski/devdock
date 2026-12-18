@@ -74,3 +74,12 @@ S1 and S2 work on the toolchain with one real gap: Swift Task cancellation does 
 | `xtask check-throwing` | Now syn-based (parses `#[uniffi::export]` impls and fns; constructors exempt). Verified it flags a non-throwing `is_cancelled` |
 | Rule for M1 | Every async export takes a `CancelToken`; Swift calls go through `withRustCancellation` |
 | Still owed | Rust-side TSan (needs a nightly toolchain, not installed), OrbStack/Colima (not installed), reconnect/resync, universal slice, notarization |
+
+## Follow-up 2: remaining gaps
+| Item | Result |
+|---|---|
+| Rust-side TSan | PASS. `cargo +nightly test -Zbuild-std -p devdock-ffi` with `-Zsanitizer=thread`: 6/6, no reports. Also linked a TSan-built static lib into `swift test --sanitize=thread` (30 s at 1,000 events/s, cancellation): 5/5, no reports. Caveat: Rust and Swift each bring a TSan runtime; the combined run linked and ran clean, but I have not proven which runtime instrumented the Rust frames |
+| S3 on Colima 0.10 (engine 29.5.2, API 1.54) | PASS via `DOCKER_HOST=unix://~/.colima/default/docker.sock`: discovery, ping, compose-label listing, events, logs, compose up/stop/start/down |
+| Finding 3 | `bollard` negotiation handled a third API version (1.54) fine |
+| Finding 4 | The compose CLI runs with a cleared env, so it follows the active `docker context`, not the socket the API client chose. Colima's start switches the context. M1 must pass `--host`/`DOCKER_HOST` to the CLI explicitly so API and CLI talk to the same daemon |
+| Still owed | OrbStack (not installed), reconnect/resync, universal slice, notarization |
