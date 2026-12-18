@@ -11,3 +11,11 @@ crate-type = ["staticlib", "lib"]
 uniffi = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]

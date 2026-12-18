@@ -1,11 +1,11 @@
-// UNVERIFIED: never compiled. Illustrates the S1 consumer: @MainActor view model + AsyncStream from callbacks.
+// Compiled under Swift 6 strict concurrency (D-001). Illustrates the S1 consumer: @MainActor view model + AsyncStream from callbacks.
 import Foundation
 import DevDockFFI
 
-final class StreamListener: EventListener, @unchecked Sendable {  // workaround #1 (#2448), confined here
+public final class StreamListener: EventListener {
   let continuation: AsyncStream<UInt64>.Continuation
-  init(_ c: AsyncStream<UInt64>.Continuation) { continuation = c }
-  func onEvent(seq: UInt64) { continuation.yield(seq) }
+  public init(_ c: AsyncStream<UInt64>.Continuation) { continuation = c }
+  public func onEvent(seq: UInt64) { continuation.yield(seq) }
 }
 
 @MainActor @Observable

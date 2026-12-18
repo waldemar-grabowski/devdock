@@ -28,3 +28,40 @@ Hours: not measured.
 
 ## Verdict
 No go/no-go can be made. S3 is encouraging on one runtime. S1 and S2 are the risky parts and have to be run on Waldemar's Mac: install Xcode, add the bindgen and xcframework steps to `xtask apple`, compile `swift/` under Swift 6 strict concurrency, run TSan.
+
+---
+
+# D-001 M0 spike results, macOS run (S1, S2, S3 on Docker Desktop)
+
+Date: 2026-12-18. Run on Waldemar's Mac (Apple Silicon, macOS 27.2): Xcode-beta 27.0 (27A5209h, used via `DEVELOPER_DIR`, the active developer dir is still the Command Line Tools), Apple Swift 6.4.2, cargo 1.100.0, rustup target aarch64-apple-darwin installed. Docker Desktop, engine 29.9.3 (API 1.56). OrbStack and Colima are not installed.
+Hours: about 0.4 h wall clock, of which 10 min is the TSan soak.
+
+## S1 UniFFI 0.33 + Swift 6
+| Criterion | Result |
+|---|---|
+| Generated bindings + bridge compile in Swift 6 language mode (complete strict concurrency), `-warnings-as-errors` | PASS. Verified `-swift-version 6` and `-warnings-as-errors` on every target in `swift build -v` |
+| #2448 workarounds confined to DevDockFFI/DevDockBridge | PASS. The only ones are UniFFI's own in the generated `devdock_ffi.swift` (`@unchecked Sendable` on handle map and object classes, `nonisolated(unsafe)` vtable). `StreamListener` in DevDockBridge needs none (dropped the `@unchecked Sendable` the skeleton had) |
+| Async result delivered on the main actor | PASS (`@MainActor` test, `MainActor.assertIsolated()` after the await) |
+| Panic surfaces as `FfiError.Internal`, no abort | PASS (`message == "spike panic"`) |
+| Task cancellation stops the Rust future | FAIL. Cancelling the Swift Task 50 ms into a 2,000 ms `slowEcho` has no effect: the await returns `success("x")` after 2.0 s. Cancellation has to be designed explicitly (cancel token export, or `tokio::select!` on a cancel handle) |
+| 1,000 events/s callbacks to the main actor via AsyncStream | PASS: 5 s (5,000/5,000, in order), TSan 30 s (30,000/30,000, no reports) |
+| 10 min TSan run at 1,000 events/s | PASS: 600,000/600,000 in 600.0 s, in order, no ThreadSanitizer reports |
+| Caveat | TSan instruments the Swift side only; the Rust static lib is not built with `-Zsanitizer=thread` |
+
+## S2 Build integration
+| Criterion | Result |
+|---|---|
+| `cargo xtask apple`: static lib, `uniffi-bindgen` (library mode on the `.a`), xcframework, Swift into `swift/Sources/DevDockFFI` | PASS. Bindgen is a `uniffi-bindgen` bin in devdock-ffi behind feature `bindgen`. About 2 s warm, 16 s cold lib build |
+| SwiftPM consumes the xcframework (`binaryTarget`), `swift build` + `swift test` | PASS |
+| Universal (x86_64) slice, notarization, LLDB, OSLog, CI timing | NOT RUN |
+| Note | Needs full Xcode for `xcodebuild -create-xcframework`; set `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer` or `xcode-select -s` |
+
+## S3 on Docker Desktop
+| Criterion | Result |
+|---|---|
+| Socket discovery `~/.docker/run/docker.sock` | PASS |
+| ping, list by compose label, `/events`, logs, compose config/up/stop/start/down via argv | PASS (`cargo test -p devdock-docker -- --ignored`, 12.7 s) |
+| OrbStack, Colima, reconnect/resync | NOT RUN (not installed / not built) |
+
+## Verdict (macOS run)
+S1 and S2 work on the toolchain with one real gap: Swift Task cancellation does not reach Rust. That is a design item, not a blocker. S3 passes on a second runtime. Go for M1, with cancellation, TSan on the Rust side, and OrbStack/Colima still owed.
