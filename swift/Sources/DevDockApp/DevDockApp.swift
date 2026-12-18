@@ -55,7 +55,18 @@ struct ProjectsView: View {
       }
     }
     .onChange(of: container) { _, id in
-      if let id { logs.follow(containerId: id, engine: engine) } else { logs.stop() }
+      if let id { logs.follow(containerId: id, engine: engine) } else { logs.clear() }
+    }
+    .onChange(of: store.projects) { _, projects in
+      guard let id = container else { return }
+      guard let c = projects.lazy.flatMap(\.containers).first(where: { $0.id == id }) else {
+        container = nil  // removed (compose down): drop its stale logs
+        return
+      }
+      // A restart ends the log stream; resume once the same container runs again.
+      if c.state == "running", logs.ended != nil, logs.containerId == id {
+        logs.follow(containerId: id, engine: engine, tail: 0, keepLines: true)
+      }
     }
     .onChange(of: selection) { _, _ in container = nil }
     .alert("Docker error", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
@@ -130,12 +141,13 @@ struct LogView: View {
             Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled).id(i)
           }
           if case .some(let err) = logs.ended {
-            Text(err.map { "log stream error: \($0)" } ?? "log stream ended").font(.caption).foregroundStyle(.secondary)
+            Text(err.map { "log stream error: \($0)" } ?? "log stream ended").font(.caption).foregroundStyle(.secondary).id("end")
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .onChange(of: logs.lines.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
+      .onChange(of: logs.ended == nil) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
     }
     .padding(6)
     .background(.background.secondary, in: .rect(cornerRadius: 6))

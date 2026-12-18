@@ -86,8 +86,15 @@ public final class LogTail {
 
   public init(limit: Int = 2000) { self.limit = limit }
 
-  public func follow(containerId: String, engine: DevDockEngine, tail: UInt32 = 200) {
-    stop(); lines = []; ended = nil
+  public private(set) var containerId: String?
+
+  /// Starts following `containerId`. With `keepLines` (resuming the same container after its
+  /// stream ended, e.g. on restart) old lines stay and only new ones are fetched (tail 0).
+  public func follow(containerId: String, engine: DevDockEngine, tail: UInt32 = 200, keepLines: Bool = false) {
+    stop()
+    if !keepLines { lines = [] }
+    ended = nil
+    self.containerId = containerId
     let (stream, cont) = AsyncStream<LogEvent>.makeStream(bufferingPolicy: .bufferingNewest(4096))
     do { subscription = try engine.followLogs(containerId: containerId, tail: tail, listener: LogStreamListener(cont)) }
     catch { ended = .some("\(error)"); return }
@@ -108,6 +115,9 @@ public final class LogTail {
     try? subscription?.cancel(); subscription = nil
     pump?.cancel(); pump = nil
   }
+
+  /// Stops and forgets everything (the container is gone or deselected).
+  public func clear() { stop(); lines = []; ended = nil; containerId = nil }
 }
 
 enum LogEvent: Sendable { case line(String), end(String?) }
