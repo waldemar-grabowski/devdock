@@ -106,6 +106,20 @@ public final class ProjectsStore {
 
   public var isWatching: Bool { subscription != nil }
 
+  // MARK: Reconciliation (DD-080)
+
+  /// When the project list was last confirmed against the runtime (any relist, changed or not).
+  public private(set) var lastSyncedAt: Date?
+  /// Changes found by a drift check or wake resync that no event announced.
+  public private(set) var driftCount = 0
+  public private(set) var lastResyncSource: String?
+  /// The list is from before the connection dropped: show it, but marked as possibly out of date.
+  public var isStale: Bool { !isConnected && lastSyncedAt != nil }
+  private var wakeObserver: NSObjectProtocol?
+
+  /// Relist now (also reconnects at once if the connection died).
+  public func resyncNow() { try? engine.resyncNow() }
+
   /// Starts the Rust watcher (reconnects and resyncs on its own). Idempotent.
   public func startWatching() {
     guard subscription == nil else { return }
@@ -116,18 +130,25 @@ public final class ProjectsStore {
     } catch {
       lastError = Self.describe(error); cont.finish(); return
     }
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [engine] _ in try? engine.resyncNow() }
     pump = Task { [weak self] in
       for await e in stream {
         guard let self else { return }
         switch e {
         case .connection(let c): self.connection = c
         case .projects(let p): self.projects = p
+        case .resync(let source, let drift):
+          self.lastSyncedAt = Date()
+          if drift { self.driftCount += 1 }
+          self.lastResyncSource = source
         }
       }
     }
   }
 
   public func stopWatching() {
+    if let o = wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); wakeObserver = nil }
     try? subscription?.cancel()
     subscription = nil
     pump?.cancel(); pump = nil
@@ -342,13 +363,14 @@ public struct RecentProject: Codable, Hashable, Sendable, Identifiable {
   public init(name: String, path: String) { self.name = name; self.path = path }
 }
 
-enum WatchEvent: Sendable { case connection(ConnectionState), projects([ProjectInfo]) }
+enum WatchEvent: Sendable { case connection(ConnectionState), projects([ProjectInfo]), resync(source: String, drift: Bool) }
 
 final class WatchListener: ProjectsListener {
   let continuation: AsyncStream<WatchEvent>.Continuation
   init(_ c: AsyncStream<WatchEvent>.Continuation) { continuation = c }
   func onConnection(state: ConnectionState) { continuation.yield(.connection(state)) }
   func onProjects(projects: [ProjectInfo]) { continuation.yield(.projects(projects)) }
+  func onResync(source: String, changed: Bool, drift: Bool) { continuation.yield(.resync(source: source, drift: drift)) }
 }
 
 final class StatsStreamListener: StatsListener {

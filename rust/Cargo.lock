@@ -341,6 +341,7 @@ dependencies = [
  "bollard",
  "devdock-store",
  "futures-util",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",

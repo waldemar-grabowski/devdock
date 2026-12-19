@@ -52,6 +52,8 @@ pub enum Connection {
 pub trait WatchSink: Send + Sync + 'static {
     fn connection(&self, state: Connection);
     fn projects(&self, projects: Vec<Project>);
+    /// After every relist, whether or not it changed anything.
+    fn resynced(&self, _r: crate::reconcile::Resync) {}
 }
 
 #[derive(Debug)]
@@ -255,50 +257,85 @@ pub fn backoff(attempt: u32) -> Duration { Duration::from_millis((500u64 << atte
 
 /// Runs until the future is dropped. Every (re)connect: negotiate, take `since`, full list, then
 /// events from `since` (so nothing between list and the lazy event subscription is lost, D-001 finding 2).
-/// Container events are coalesced for `debounce` and trigger a full relist.
+/// Container events are coalesced for `debounce` and trigger a full relist. Every list goes through
+/// one `Reconciler` (DD-080).
 pub async fn watch(sink: impl WatchSink, debounce: Duration) { watch_with(sink, debounce, socket).await }
 
 /// `watch` with a custom socket locator (tests, or a user-pinned runtime).
 pub async fn watch_with(sink: impl WatchSink, debounce: Duration, locate: impl Fn() -> Result<PathBuf, EngineError>) {
+    watch_full(sink, WatchOptions { debounce, ..Default::default() }, locate).await
+}
+
+pub struct WatchOptions {
+    pub debounce: Duration,
+    /// Relist this often even without events, to catch anything the event stream missed.
+    pub drift_interval: Duration,
+    /// Notify to relist now (wake from sleep). A relist that fails reconnects.
+    pub nudge: std::sync::Arc<tokio::sync::Notify>,
+}
+impl Default for WatchOptions {
+    fn default() -> Self { WatchOptions { debounce: Duration::from_millis(150), drift_interval: Duration::from_secs(30), nudge: Default::default() } }
+}
+
+pub async fn watch_full(sink: impl WatchSink, opts: WatchOptions, locate: impl Fn() -> Result<PathBuf, EngineError>) {
     let mut attempt = 0u32;
+    let mut rec = crate::reconcile::Reconciler::default();
     loop {
         sink.connection(Connection::Connecting);
-        let reason = match watch_once(&sink, debounce, &mut attempt, &locate).await { Ok(()) => "event stream ended".to_string(), Err(e) => e.to_string() };
+        let reason = match watch_once(&sink, &opts, &mut rec, &mut attempt, &locate).await { Ok(()) => "event stream ended".to_string(), Err(e) => e.to_string() };
         let wait = backoff(attempt);
         attempt = attempt.saturating_add(1);
         sink.connection(Connection::Disconnected { reason, retry_in_ms: wait.as_millis() as u64 });
-        tokio::time::sleep(wait).await;
+        // a nudge (wake) retries right away instead of waiting out the backoff
+        tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = opts.nudge.notified() => {} }
     }
 }
 
-async fn watch_once(sink: &impl WatchSink, debounce: Duration, attempt: &mut u32, locate: &impl Fn() -> Result<PathBuf, EngineError>) -> Result<(), EngineError> {
+async fn watch_once(sink: &impl WatchSink, opts: &WatchOptions, rec: &mut crate::reconcile::Reconciler, attempt: &mut u32,
+                    locate: &impl Fn() -> Result<PathBuf, EngineError>) -> Result<(), EngineError> {
+    use crate::reconcile::Source;
     let sock = locate()?;
     let d = connect(&sock).await?;
     let api = d.client_version().to_string();
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(1);
     let filters: HashMap<&str, Vec<&str>> = HashMap::from([("type", vec!["container"]), ("label", vec![PROJECT_LABEL])]);
     let mut events = d.events(Some(EventsOptionsBuilder::default().since(&since.to_string()).filters(&filters).build()));
-    let mut last = list_projects(&d).await?;
+    let first = list_projects(&d).await?;
     sink.connection(Connection::Connected { socket: sock.display().to_string(), api_version: api });
     *attempt = 0;
-    sink.projects(last.clone());
+    let publish = |rec: &mut crate::reconcile::Reconciler, src: Source, list: Vec<Project>| {
+        let (out, r) = rec.apply(src, list);
+        if let Some(p) = out { sink.projects(p); }
+        sink.resynced(r);
+    };
+    publish(rec, Source::Connect, first);
+    let mut drift = tokio::time::interval_at(tokio::time::Instant::now() + opts.drift_interval, opts.drift_interval);
+    drift.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        match events.next().await {
-            None => return Ok(()),
-            Some(Err(e)) => return Err(e.into()),
-            Some(Ok(_)) => {
-                // coalesce bursts (compose up/down emits many events)
-                let deadline = tokio::time::sleep(debounce);
-                tokio::pin!(deadline);
-                loop {
-                    tokio::select! {
-                        _ = &mut deadline => break,
-                        e = events.next() => match e { None => return Ok(()), Some(Err(e)) => return Err(e.into()), Some(Ok(_)) => {} },
+        let src = tokio::select! {
+            e = events.next() => match e {
+                None => return Ok(()),
+                Some(Err(e)) => return Err(e.into()),
+                Some(Ok(_)) => {
+                    // coalesce bursts (compose up/down emits many events)
+                    let deadline = tokio::time::sleep(opts.debounce);
+                    tokio::pin!(deadline);
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            e = events.next() => match e { None => return Ok(()), Some(Err(e)) => return Err(e.into()), Some(Ok(_)) => {} },
+                        }
                     }
+                    Source::Events
                 }
-                let now = list_projects(&d).await?;
-                if now != last { last = now.clone(); sink.projects(now); }
-            }
-        }
+            },
+            _ = drift.tick() => Source::DriftCheck,
+            _ = opts.nudge.notified() => Source::Nudge,
+        };
+        // the connection may be dead after sleep: a failed list reconnects (and resyncs)
+        let list = tokio::time::timeout(Duration::from_secs(15), list_projects(&d)).await
+            .map_err(|_| EngineError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "listing containers timed out")))??;
+        publish(rec, src, list);
+        if src != Source::Events { drift.reset(); }
     }
 }
