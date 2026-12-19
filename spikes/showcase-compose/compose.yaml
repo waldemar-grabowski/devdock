@@ -1,0 +1,16 @@
+# Test-only project used for screenshots: an HTTP server on 18090 and a worker printing leveled logs.
+name: devdock-showcase
+services:
+  web:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "8080"]
+    ports: ["18090:8080"]
+  worker:
+    image: busybox:1.36
+    init: true
+    command: ["sh", "/worker.sh"]
+    volumes: ["./worker.sh:/worker.sh:ro"]
+  cache:
+    image: busybox:1.36
+    init: true
+    command: ["sleep", "86400"]

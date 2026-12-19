@@ -27,7 +27,7 @@ Copied here 2026-12-19 so it is available on the Mac. Order is the build order.
 14. DD-081 Diagnostics export: user-initiated, redacted, preview, no network, secrets canary test.
 15. DD-075/DD-012 Two-toolchain CI on macos-14 arm64, under 20 minutes.
 16. DD-051 Performance baselines and nightly regression (P1).
-17. DD-085 Dark mode, design tokens, empty and error states. DD-055 accessibility pass (P1).
+17. ✅ (PR pending) DD-085 Dark mode, design tokens, empty and error states. DD-055 accessibility pass (P1).
 18. DD-086 Onboarding first-run flow.
 19. DD-056 README, user docs, screenshots, runtime setup guides. DD-062 issue templates and labels.
 20. Later (P2): DD-070 read-only `.env` visibility.
