@@ -120,10 +120,68 @@ async fn compose_up(s: State<'_, App>, path: String) -> R<api::ComposeFileInfo> 
 #[tauri::command]
 async fn compose_down(s: State<'_, App>, name: String) -> R<()> { s.engine.compose_down(name, None).await.map_err(err) }
 
+#[tauri::command]
+async fn list_ports(s: State<'_, App>) -> R<Vec<api::PortEntryInfo>> { s.engine.list_ports(None).await.map_err(err) }
+
+#[tauri::command]
+async fn disk_usage(s: State<'_, App>) -> R<api::DiskReportInfo> { s.engine.disk_usage(None).await.map_err(err) }
+
+#[derive(serde::Deserialize)]
+struct CleanupScope { project: Option<String>, images: bool, volumes: bool, build_cache: bool }
+
+/// Read-only preview. Nothing is removed until `execute_cleanup` with an approval token.
+#[tauri::command]
+async fn preview_cleanup(s: State<'_, App>, scope: CleanupScope) -> R<api::CleanupPreviewInfo> {
+    s.engine.preview_cleanup(scope.project, scope.images, scope.volumes, scope.build_cache, None).await.map_err(err)
+}
+
+/// The user pressed the confirm button for this exact preview: a one-time token, 5 minutes.
+#[tauri::command]
+fn approve_cleanup(s: State<'_, App>, plan_id: String) -> R<String> { s.engine.approve_cleanup(plan_id).map_err(err) }
+
+/// Re-plans and refuses if anything changed since the preview; volumes need their names typed.
+#[tauri::command]
+async fn execute_cleanup(s: State<'_, App>, scope: CleanupScope, plan_id: String, token: String, typed_volume_names: Vec<String>)
+    -> R<api::CleanupReportInfo> {
+    s.engine.execute_cleanup(scope.project, scope.images, scope.volumes, scope.build_cache, plan_id, token, typed_volume_names)
+        .await.map_err(err)
+}
+
+#[tauri::command]
+async fn audit_log(s: State<'_, App>, limit: u32) -> R<Vec<api::AuditEntryInfo>> { s.engine.audit_log(None, limit).await.map_err(err) }
+
+/// The `docker exec` command for a shell in this container, for the user to paste in a terminal.
+#[tauri::command]
+fn shell_command(s: State<'_, App>, id: String) -> R<String> { s.engine.shell_command(id).map_err(err) }
+
+/// Menu bar (macOS) / tray (Linux) icon: running count in the tooltip, Show and Quit.
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+    let show = MenuItem::with_id(app, "show", "Show DevDock", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit DevDock", true, Some("CmdOrCtrl+Q"))?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?)
+        .icon_as_template(false)
+        .tooltip("DevDock")
+        .menu(&menu)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "show" => if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); },
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            tray(app)?;
             let engine = DevDockEngine::new();
             let latest = Arc::new(Mutex::new(Latest::default()));
             // Lives as long as the app: the watcher reconnects on its own.
@@ -138,8 +196,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot, set_stats, follow_logs, resync_now, compose_support, inspect_workspace,
-            project_action, container_action, compose_up, compose_down
+            project_action, container_action, compose_up, compose_down,
+            list_ports, disk_usage, preview_cleanup, approve_cleanup, execute_cleanup, audit_log, shell_command
         ])
+        .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+            // Closing the window keeps DevDock running in the menu bar / tray.
+            api.prevent_close();
+            let _ = w.hide();
+        })
         .run(tauri::generate_context!())
         .expect("DevDock failed to start");
 }

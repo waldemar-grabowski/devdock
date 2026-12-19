@@ -6,7 +6,14 @@
   import Metric from "./Metric.svelte";
   import LogPanel from "./LogPanel.svelte";
 
-  let { project, home, pick = null }: { project: Project; home: string | null; pick?: string | null } = $props();
+  let { project, home, pick = null, onCleanup }: { project: Project; home: string | null; pick?: string | null; onCleanup: (p: string) => void } = $props();
+  import { tools } from "./api";
+  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  let copied = $state<string | null>(null);
+  async function copyShell(id: string) {
+    try { await writeText(await tools.shellCommand(id)); copied = id; setTimeout(() => (copied = null), 1500); }
+    catch (e) { store.error = String(e); }
+  }
 
   let selected = $state<string | null>(null);
   let workspace = $state<Workspace | null>(null);
@@ -70,6 +77,7 @@
         <button class="btn" disabled={busy} aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More actions" onclick={() => (menuOpen = !menuOpen)}><Icon name="more" /></button>
         {#if menuOpen}
           <div class="menu" role="menu">
+            <button role="menuitem" onclick={() => { menuOpen = false; onCleanup(project.name); }}>Clean up…</button>
             <button role="menuitem" class="danger" onclick={() => { menuOpen = false; confirmDown = true; }}>Down…</button>
           </div>
         {/if}
@@ -121,6 +129,7 @@
             {#if c.state === "running"}
               <button class="btn" disabled={store.busy.has(c.id)} onclick={(e) => { e.stopPropagation(); store.containerAction(c.id, "stop"); }}>Stop</button>
               <button class="btn" disabled={store.busy.has(c.id)} onclick={(e) => { e.stopPropagation(); store.containerAction(c.id, "restart"); }}>Restart</button>
+              <button class="btn" title="Copies the docker exec command for a shell in this container" onclick={(e) => { e.stopPropagation(); copyShell(c.id); }}>{copied === c.id ? "Copied" : "Copy shell command"}</button>
             {:else}
               <button class="btn" disabled={store.busy.has(c.id)} onclick={(e) => { e.stopPropagation(); store.containerAction(c.id, "start"); }}>Start</button>
             {/if}
