@@ -362,6 +362,9 @@ pub fn rfc3339_to_unix(ts: &str) -> Option<f64> {
     let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
     let mut t = hms.split(':').map(|x| x.parse::<i64>());
     let (h, mi, se) = (t.next()?.ok()?, t.next()?.ok()?, t.next()?.ok()?);
+    // Out-of-range fields would overflow the arithmetic below (found by DD-082 fuzzing).
+    if !(0..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day)
+        || !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=60).contains(&se) { return None; }
     // days from civil (Howard Hinnant)
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
