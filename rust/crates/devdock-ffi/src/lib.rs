@@ -265,6 +265,14 @@ pub struct CleanupReportInfo { pub outcome: String, pub results: Vec<CleanupItem
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AuditEntryInfo { pub id: i64, pub ts_ms: i64, pub actor: String, pub action: String, pub target: String, pub outcome: String, pub detail_json: String }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GitStatusInfo { pub branch: Option<String>, pub upstream: Option<String>, pub ahead: u32, pub behind: u32, pub changed: u32, pub untracked: u32, pub conflicts: u32 }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ManifestInfo { pub file: String, pub kind: String }
+/// Git status (None if not a repository) and package manifests of a project folder.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct WorkspaceInfo { pub git: Option<GitStatusInfo>, pub manifests: Vec<ManifestInfo> }
+
 #[uniffi::export(with_foreign)]
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
@@ -429,6 +437,17 @@ impl DevDockEngine {
             .map_err(|e| FfiError::Internal { message: e.to_string() })?.map_err(|e| FfiError::Docker { message: e.to_string() })?;
         Ok(v.into_iter().map(|e| AuditEntryInfo { id: e.id, ts_ms: e.ts_ms, actor: e.entry.actor, action: e.entry.action, target: e.entry.target,
             outcome: e.entry.outcome.as_str().into(), detail_json: e.entry.detail.to_string() }).collect())
+    }
+
+    /// Git status and manifests of a project's folder (read-only; repository hooks and fsmonitor are disabled).
+    pub async fn inspect_workspace(&self, dir: String, cancel: Option<Arc<CancelToken>>) -> Result<WorkspaceInfo, FfiError> {
+        cancellable(cancel, async move {
+            let w = devdock_docker::workspace::inspect(std::path::Path::new(&dir)).await;
+            Ok(WorkspaceInfo {
+                git: w.git.map(|g| GitStatusInfo { branch: g.branch, upstream: g.upstream, ahead: g.ahead, behind: g.behind, changed: g.changed, untracked: g.untracked, conflicts: g.conflicts }),
+                manifests: w.manifests.into_iter().map(|m| ManifestInfo { file: m.file, kind: m.kind }).collect(),
+            })
+        }).await
     }
 
     /// One-shot snapshot.

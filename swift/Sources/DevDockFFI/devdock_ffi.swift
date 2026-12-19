@@ -848,6 +848,11 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func inspectComposeFile(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
     
     /**
+     * Git status and manifests of a project's folder (read-only; repository hooks and fsmonitor are disabled).
+     */
+    func inspectWorkspace(dir: String, cancel: CancelToken?) async throws  -> WorkspaceInfo
+    
+    /**
      * Listening TCP ports on the Mac with the owning process and, where a running compose
      * container publishes the port, its project and service. Only the user's own processes are visible.
      */
@@ -1158,6 +1163,25 @@ open func inspectComposeFile(path: String, cancel: CancelToken?)async throws  ->
             completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeComposeFileInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * Git status and manifests of a project's folder (read-only; repository hooks and fsmonitor are disabled).
+     */
+open func inspectWorkspace(dir: String, cancel: CancelToken?)async throws  -> WorkspaceInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_inspect_workspace(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(dir),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkspaceInfo_lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
@@ -3062,6 +3086,80 @@ public func FfiConverterTypeDiskReportInfo_lift(_ buf: RustBuffer) throws -> Dis
 }
 
 
+public struct GitStatusInfo: Equatable, Hashable {
+    public var branch: String?
+    public var upstream: String?
+    public var ahead: UInt32
+    public var behind: UInt32
+    public var changed: UInt32
+    public var untracked: UInt32
+    public var conflicts: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(branch: String?, upstream: String?, ahead: UInt32, behind: UInt32, changed: UInt32, untracked: UInt32, conflicts: UInt32) {
+        self.branch = branch
+        self.upstream = upstream
+        self.ahead = ahead
+        self.behind = behind
+        self.changed = changed
+        self.untracked = untracked
+        self.conflicts = conflicts
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GitStatusInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGitStatusInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GitStatusInfo {
+        return
+            try GitStatusInfo(
+                branch: FfiConverterOptionString.read(from: &buf), 
+                upstream: FfiConverterOptionString.read(from: &buf), 
+                ahead: FfiConverterUInt32.read(from: &buf), 
+                behind: FfiConverterUInt32.read(from: &buf), 
+                changed: FfiConverterUInt32.read(from: &buf), 
+                untracked: FfiConverterUInt32.read(from: &buf), 
+                conflicts: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GitStatusInfo, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.branch, into: &buf)
+        FfiConverterOptionString.write(value.upstream, into: &buf)
+        FfiConverterUInt32.write(value.ahead, into: &buf)
+        FfiConverterUInt32.write(value.behind, into: &buf)
+        FfiConverterUInt32.write(value.changed, into: &buf)
+        FfiConverterUInt32.write(value.untracked, into: &buf)
+        FfiConverterUInt32.write(value.conflicts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGitStatusInfo_lift(_ buf: RustBuffer) throws -> GitStatusInfo {
+    return try FfiConverterTypeGitStatusInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeGitStatusInfo_lower(_ value: GitStatusInfo) -> RustBuffer {
+    return FfiConverterTypeGitStatusInfo.lower(value)
+}
+
+
 public struct ImageUseInfo: Equatable, Hashable {
     public var id: String
     public var tag: String
@@ -3121,6 +3219,60 @@ public func FfiConverterTypeImageUseInfo_lift(_ buf: RustBuffer) throws -> Image
 #endif
 @Sendable public func FfiConverterTypeImageUseInfo_lower(_ value: ImageUseInfo) -> RustBuffer {
     return FfiConverterTypeImageUseInfo.lower(value)
+}
+
+
+public struct ManifestInfo: Equatable, Hashable {
+    public var file: String
+    public var kind: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(file: String, kind: String) {
+        self.file = file
+        self.kind = kind
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ManifestInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeManifestInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ManifestInfo {
+        return
+            try ManifestInfo(
+                file: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ManifestInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.file, into: &buf)
+        FfiConverterString.write(value.kind, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeManifestInfo_lift(_ buf: RustBuffer) throws -> ManifestInfo {
+    return try FfiConverterTypeManifestInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeManifestInfo_lower(_ value: ManifestInfo) -> RustBuffer {
+    return FfiConverterTypeManifestInfo.lower(value)
 }
 
 
@@ -3550,6 +3702,63 @@ public func FfiConverterTypeVolumeUseInfo_lift(_ buf: RustBuffer) throws -> Volu
 }
 
 
+/**
+ * Git status (None if not a repository) and package manifests of a project folder.
+ */
+public struct WorkspaceInfo: Equatable, Hashable {
+    public var git: GitStatusInfo?
+    public var manifests: [ManifestInfo]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(git: GitStatusInfo?, manifests: [ManifestInfo]) {
+        self.git = git
+        self.manifests = manifests
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkspaceInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkspaceInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkspaceInfo {
+        return
+            try WorkspaceInfo(
+                git: FfiConverterOptionTypeGitStatusInfo.read(from: &buf), 
+                manifests: FfiConverterSequenceTypeManifestInfo.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkspaceInfo, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeGitStatusInfo.write(value.git, into: &buf)
+        FfiConverterSequenceTypeManifestInfo.write(value.manifests, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkspaceInfo_lift(_ buf: RustBuffer) throws -> WorkspaceInfo {
+    return try FfiConverterTypeWorkspaceInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkspaceInfo_lower(_ value: WorkspaceInfo) -> RustBuffer {
+    return FfiConverterTypeWorkspaceInfo.lower(value)
+}
+
+
 
 public enum CleanupItemKind: Equatable, Hashable {
     
@@ -3924,6 +4133,30 @@ fileprivate struct FfiConverterOptionTypeCancelToken: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeGitStatusInfo: FfiConverterRustBuffer {
+    typealias SwiftType = GitStatusInfo?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGitStatusInfo.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGitStatusInfo.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -4091,6 +4324,31 @@ fileprivate struct FfiConverterSequenceTypeImageUseInfo: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeImageUseInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeManifestInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [ManifestInfo]
+
+    public static func write(_ value: [ManifestInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeManifestInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ManifestInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ManifestInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeManifestInfo.read(from: &buf))
         }
         return seq
     }
@@ -4352,6 +4610,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_compose_file() != 52084) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_workspace() != 27018) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_ports() != 13999) {
