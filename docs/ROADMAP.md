@@ -22,12 +22,12 @@ Copied here 2026-12-19 so it is available on the Mac. Order is the build order.
 11. ~~DD-035, DD-078~~ (docs/log-viewer.md) DD-035 Log viewer: follow, search, copy, 100k-line buffer. DD-078 FFI stream hardening: backpressure, 100k-line soak.
 
 ## M4 hardening, packaging, docs
-12. ✅ (PR pending) DD-050 Security test suite: banned-API gate (no `sh -c`, clippy disallowed-methods, Swift grep gate), injection, traversal, no-auto-run, FFI boundary.
-13. DD-082 Property and fuzz tests: path normalisation, project names, service names, labels; corpus committed.
-14. DD-081 Diagnostics export: user-initiated, redacted, preview, no network, secrets canary test. ✅ (PR pending)
+12. ✅ DD-050 Security test suite: banned-API gate (no `sh -c`, clippy disallowed-methods, Swift grep gate), injection, traversal, no-auto-run, FFI boundary.
+13. ✅ (PR pending) DD-082 Property and fuzz tests: path normalisation, project names, service names, labels; corpus committed.
+14. DD-081 Diagnostics export: user-initiated, redacted, preview, no network, secrets canary test.
 15. DD-075/DD-012 Two-toolchain CI on macos-14 arm64, under 20 minutes.
 16. DD-051 Performance baselines and nightly regression (P1).
-17. DD-085 Dark mode, design tokens, empty and error states. DD-055 accessibility pass (P1).
+17. ✅ (PR pending) DD-085 Dark mode, design tokens, empty and error states. DD-055 accessibility pass (P1).
 18. DD-086 Onboarding first-run flow.
 19. DD-056 README, user docs, screenshots, runtime setup guides. DD-062 issue templates and labels.
 20. Later (P2): DD-070 read-only `.env` visibility.

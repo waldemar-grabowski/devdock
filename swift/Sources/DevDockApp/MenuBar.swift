@@ -139,8 +139,13 @@ struct MenuProjectRow<Actions: View>: View {
 struct SettingsView: View {
   @AppStorage(Prefs.showDockIcon) private var showDockIcon = true
   @AppStorage(Prefs.showMenuBarIcon) private var showMenuBarIcon = true
+  @AppStorage(Prefs.appearance) private var appearance = Appearance.system
   var body: some View {
     Form {
+      Picker("Appearance", selection: $appearance) {
+        ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+      }
+      .pickerStyle(.segmented)
       Toggle("Show DevDock in the Dock", isOn: $showDockIcon)
         .disabled(!showMenuBarIcon)  // never hide both: the app would be unreachable
       Toggle("Show menu bar icon", isOn: $showMenuBarIcon)
@@ -151,5 +156,6 @@ struct SettingsView: View {
     .padding(20)
     .frame(width: 380)
     .onChange(of: showDockIcon) { _, show in Prefs.applyDockIcon(show) }
+    .onChange(of: appearance) { _, a in a.apply() }
   }
 }

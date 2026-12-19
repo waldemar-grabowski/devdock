@@ -73,13 +73,13 @@ pub fn parse_lsof(out: &str) -> Vec<Listener> {
     let (mut pid, mut cmd) = (0u32, String::new());
     let mut v: Vec<Listener> = vec![];
     for line in out.lines() {
-        let (tag, rest) = line.split_at(line.len().min(1));
+        let (tag, rest) = line.split_at(line.chars().next().map_or(0, char::len_utf8)); // not bytes: lsof names can be any UTF-8 (DD-082)
         match tag {
             "p" => { pid = rest.parse().unwrap_or(0); cmd.clear(); }
             "c" => cmd = rest.to_string(),
             "n" => {
                 let Some((addr, port)) = rest.rsplit_once(':') else { continue };
-                let Ok(port) = port.parse::<u16>() else { continue };
+                let Ok(port @ 1..) = port.parse::<u16>() else { continue };
                 let l = Listener { pid, process: cmd.clone(), address: addr.to_string(), port };
                 if !v.contains(&l) { v.push(l); }
             }
