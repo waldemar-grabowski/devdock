@@ -9,7 +9,7 @@ Copied here 2026-12-19 so it is available on the Mac. Order is the build order.
 1. ~~DD-043 Disk usage per project~~ (docs/disk-usage.md)
 
 2. ~~DD-044~~ (docs/cleanup-planner.md) Cleanup planner: an OperationPreview listing exact objects and bytes; preview only, zero side effects (test asserts no mutating runtime call).
-3. DD-045 Cleanup executor: runs only an approved plan with a confirmation token; volume deletion requires the typed volume name; partial failure recorded; audit entries. Needs DD-015.
+3. ~~DD-045~~ (docs/cleanup-executor.md) Cleanup executor: runs only an approved plan with a confirmation token; volume deletion requires the typed volume name; partial failure recorded; audit entries. Needs DD-015.
 4. DD-046 Cleanup UI: preview, confirm, result.
 
 ## Foundations (check the repo first)
