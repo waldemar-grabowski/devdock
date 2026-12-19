@@ -66,5 +66,7 @@ export const tools = {
     invoke<CleanupReport>("execute_cleanup", { scope, planId, token, typedVolumeNames }),
   audit: (limit = 200) => invoke<AuditEntry[]>("audit_log", { limit }),
   shellCommand: (id: string) => invoke<string>("shell_command", { id }),
+  diagnostics: (recentErrors: string[]) => invoke<string>("diagnostics", { recentErrors }),
+  saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
   composeUp: (path: string) => invoke<{ name: string }>("compose_up", { path }),
 };

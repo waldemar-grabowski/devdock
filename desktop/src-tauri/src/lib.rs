@@ -154,6 +154,18 @@ async fn audit_log(s: State<'_, App>, limit: u32) -> R<Vec<api::AuditEntryInfo>>
 #[tauri::command]
 fn shell_command(s: State<'_, App>, id: String) -> R<String> { s.engine.shell_command(id).map_err(err) }
 
+/// DD-081: the redacted diagnostics report, for the user to read before saving or copying it.
+/// Nothing is sent anywhere.
+#[tauri::command]
+async fn diagnostics(app: tauri::AppHandle, recent_errors: Vec<String>) -> R<String> {
+    let i = devdock_docker::diagnostics::collect(&app.package_info().version.to_string(), recent_errors).await;
+    Ok(devdock_docker::diagnostics::render(&i))
+}
+
+/// Writes the report the user reviewed to the file they picked in the save dialog.
+#[tauri::command]
+fn save_text(path: String, text: String) -> R<()> { std::fs::write(path, text).map_err(|e| e.to_string()) }
+
 /// Menu bar (macOS) / tray (Linux) icon: running count in the tooltip, Show and Quit.
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
@@ -163,7 +175,6 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &quit])?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().ok_or_else(|| tauri::Error::AssetNotFound("icon".into()))?)
-        .icon_as_template(false)
         .tooltip("DevDock")
         .menu(&menu)
         .on_menu_event(|app, e| match e.id.as_ref() {
@@ -197,7 +208,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             snapshot, set_stats, follow_logs, resync_now, compose_support, inspect_workspace,
             project_action, container_action, compose_up, compose_down,
-            list_ports, disk_usage, preview_cleanup, approve_cleanup, execute_cleanup, audit_log, shell_command
+            list_ports, disk_usage, preview_cleanup, approve_cleanup, execute_cleanup, audit_log, shell_command, diagnostics, save_text
         ])
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             // Closing the window keeps DevDock running in the menu bar / tray.
