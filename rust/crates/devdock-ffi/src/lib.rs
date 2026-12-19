@@ -210,6 +210,27 @@ impl From<devdock_docker::disk::DiskReport> for DiskReportInfo {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CleanupItemKind { Container, Image, Volume, BuildCache }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupItemInfo { pub kind: CleanupItemKind, pub id: String, pub name: String, pub bytes: u64, pub project: Option<String>, pub reason: String }
+/// What a cleanup would remove. Nothing has been removed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupPreviewInfo { pub plan_id: String, pub project: Option<String>, pub items: Vec<CleanupItemInfo>, pub total_bytes: u64, pub kept: Vec<String> }
+impl From<devdock_docker::cleanup::OperationPreview> for CleanupPreviewInfo {
+    fn from(p: devdock_docker::cleanup::OperationPreview) -> Self {
+        use devdock_docker::cleanup::{ItemKind, Scope};
+        CleanupPreviewInfo {
+            plan_id: p.plan_id, total_bytes: p.total_bytes, kept: p.kept,
+            project: match p.scope { Scope::Project(n) => Some(n), Scope::Runtime => None },
+            items: p.items.into_iter().map(|i| CleanupItemInfo {
+                kind: match i.kind { ItemKind::Container => CleanupItemKind::Container, ItemKind::Image => CleanupItemKind::Image,
+                    ItemKind::Volume => CleanupItemKind::Volume, ItemKind::BuildCache => CleanupItemKind::BuildCache },
+                id: i.id, name: i.name, bytes: i.bytes, project: i.project, reason: i.reason }).collect(),
+        }
+    }
+}
+
 #[uniffi::export(with_foreign)]
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
@@ -318,6 +339,17 @@ impl DevDockEngine {
         cancellable(cancel, async {
             let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
             Ok(devdock_docker::disk::disk_report(&d).await?.into())
+        }).await
+    }
+
+    /// Cleanup preview for one project (or the whole runtime when `project` is None). Read-only.
+    pub async fn preview_cleanup(&self, project: Option<String>, images: bool, volumes: bool, build_cache: bool,
+                                 cancel: Option<Arc<CancelToken>>) -> Result<CleanupPreviewInfo, FfiError> {
+        use devdock_docker::cleanup::{Options, Scope};
+        cancellable(cancel, async move {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let scope = project.map_or(Scope::Runtime, Scope::Project);
+            Ok(devdock_docker::cleanup::preview(&d, &scope, Options { images, volumes, build_cache }).await?.into())
         }).await
     }
 
