@@ -873,6 +873,12 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func restartProject(name: String, cancel: CancelToken?) async throws 
     
     /**
+     * Relist now (call after the Mac wakes). If the connection died while asleep, this reconnects
+     * without waiting out the backoff.
+     */
+    func resyncNow() throws 
+    
+    /**
      * Where the database lives (call before the first cleanup or audit call; tests use a temp dir).
      */
     func setStorePath(path: String) throws 
@@ -1274,6 +1280,18 @@ open func restartProject(name: String, cancel: CancelToken?)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeFfiError_lift
         )
+}
+    
+    /**
+     * Relist now (call after the Mac wakes). If the connection died while asleep, this reconnects
+     * without waiting out the backoff.
+     */
+open func resyncNow()throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_devdockengine_resync_now(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1892,6 +1910,12 @@ public protocol ProjectsListener: AnyObject, Sendable {
     
     func onProjects(projects: [ProjectInfo]) 
     
+    /**
+     * After every relist. `source`: connect, events, drift_check or nudge. `drift`: the state
+     * changed without an event announcing it.
+     */
+    func onResync(source: String, changed: Bool, drift: Bool) 
+    
 }
 open class ProjectsListenerImpl: ProjectsListener, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1960,6 +1984,21 @@ open func onProjects(projects: [ProjectInfo])  {try! rustCall() {
     uniffi_devdock_ffi_fn_method_projectslistener_on_projects(
             self.uniffiCloneHandle(),
         FfiConverterSequenceTypeProjectInfo.lower(projects),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * After every relist. `source`: connect, events, drift_check or nudge. `drift`: the state
+     * changed without an event announcing it.
+     */
+open func onResync(source: String, changed: Bool, drift: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_projectslistener_on_resync(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(source),
+        FfiConverterBool.lower(changed),
+        FfiConverterBool.lower(drift),uniffiCallStatus
     )
 }
 }
@@ -2033,6 +2072,36 @@ fileprivate struct UniffiCallbackInterfaceProjectsListener {
                 }
                 return uniffiObj.onProjects(
                      projects: try FfiConverterSequenceTypeProjectInfo.lift(projects)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onResync: { (
+            uniffiHandle: UInt64,
+            source: RustBuffer,
+            changed: Int8,
+            drift: Int8,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let source = source
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeProjectsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onResync(
+                     source: try FfiConverterString.lift(source),
+                     changed: try FfiConverterBool.lift(changed),
+                     drift: try FfiConverterBool.lift(drift)
                 )
             }
 
@@ -4630,6 +4699,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_restart_project() != 26562) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_resync_now() != 46558) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_set_store_path() != 44835) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4667,6 +4739,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_projectslistener_on_projects() != 29688) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_projectslistener_on_resync() != 60465) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_statslistener_on_stats() != 8235) {

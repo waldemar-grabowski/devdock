@@ -226,4 +226,18 @@ import DevDockBridge
     let none = try await DevDockEngine().inspectWorkspace(dir: "/", cancel: nil)
     #expect(none.git == nil)
   }
+
+  @Test func resyncNowAndStaleFlag() async throws {
+    let store = ProjectsStore(engine: DevDockEngine(), defaults: try #require(UserDefaults(suiteName: "devdock-resync-\(UUID())")))
+    #expect(!store.isStale)
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("first sync") { store.lastSyncedAt != nil }
+    #expect(store.lastResyncSource == "connect" && !store.isStale)
+    let t = try #require(store.lastSyncedAt)
+    store.resyncNow()
+    let d = try await waitFor("nudge") { store.lastResyncSource == "nudge" }
+    print("STORE: resync after nudge in \(d)")
+    #expect(store.lastSyncedAt! > t && store.driftCount == 0)
+  }
 }

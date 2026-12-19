@@ -71,6 +71,7 @@ pub struct DevDockEngine {
     approvals: Arc<devdock_docker::executor::Approvals>,
     store_path: Mutex<Option<std::path::PathBuf>>,
     store: tokio::sync::OnceCell<devdock_store::Store>,
+    nudge: Arc<tokio::sync::Notify>,
 }
 
 impl DevDockEngine {
@@ -277,6 +278,9 @@ pub struct WorkspaceInfo { pub git: Option<GitStatusInfo>, pub manifests: Vec<Ma
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
     fn on_projects(&self, projects: Vec<ProjectInfo>);
+    /// After every relist. `source`: connect, events, drift_check or nudge. `drift`: the state
+    /// changed without an event announcing it.
+    fn on_resync(&self, source: String, changed: bool, drift: bool);
 }
 
 /// CPU and memory of one running container.
@@ -327,6 +331,11 @@ struct Sink(Arc<dyn ProjectsListener>);
 impl eng::WatchSink for Sink {
     fn connection(&self, s: Connection) { self.0.on_connection(s.into()) }
     fn projects(&self, p: Vec<eng::Project>) { self.0.on_projects(p.into_iter().map(Into::into).collect()) }
+    fn resynced(&self, r: devdock_docker::reconcile::Resync) {
+        use devdock_docker::reconcile::Source;
+        let s = match r.source { Source::Connect => "connect", Source::Events => "events", Source::DriftCheck => "drift_check", Source::Nudge => "nudge" };
+        self.0.on_resync(s.into(), r.changed, r.drift)
+    }
 }
 
 async fn cancellable<T>(cancel: Option<Arc<CancelToken>>, f: impl std::future::Future<Output = Result<T, FfiError>> + Send + 'static) -> Result<T, FfiError>
@@ -352,10 +361,15 @@ impl DevDockEngine {
     /// Reconnects with backoff and resyncs after every reconnect.
     pub fn watch_projects(&self, listener: Arc<dyn ProjectsListener>) -> Result<Arc<Subscription>, FfiError> {
         guard(|| {
-            let t = runtime().spawn(eng::watch(Sink(listener), Duration::from_millis(150)));
+            let opts = eng::WatchOptions { nudge: self.nudge.clone(), ..Default::default() };
+            let t = runtime().spawn(eng::watch_full(Sink(listener), opts, eng::socket));
             Arc::new(Subscription { handle: t.abort_handle() })
         })
     }
+
+    /// Relist now (call after the Mac wakes). If the connection died while asleep, this reconnects
+    /// without waiting out the backoff.
+    pub fn resync_now(&self) -> Result<(), FfiError> { guard(|| self.nudge.notify_one()) }
 
     /// Samples CPU and memory of every running compose container every `interval_ms`
     /// (at least 500) until the subscription is cancelled.

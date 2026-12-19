@@ -126,7 +126,20 @@ struct ProjectsView: View {
         }
       }
       .navigationTitle("Projects")
-      .safeAreaInset(edge: .bottom) { ConnectionBadge(state: store.connection).padding(8) }
+      .opacity(store.isStale ? 0.55 : 1)
+      .safeAreaInset(edge: .bottom) {
+        VStack(alignment: .leading, spacing: 4) {
+          if store.isStale, let t = store.lastSyncedAt {
+            Label("Showing state from \(t.formatted(date: .omitted, time: .shortened)). Not connected.", systemImage: "clock.badge.exclamationmark")
+              .font(.caption).foregroundStyle(.orange)
+          }
+          HStack {
+            ConnectionBadge(state: store.connection)
+            Button { store.resyncNow() } label: { Image(systemName: "arrow.clockwise") }
+              .buttonStyle(.borderless).help("Refresh now")
+          }
+        }.padding(8)
+      }
       .overlay {
         if store.projects.isEmpty, store.idleRecents.isEmpty, case .connected = store.connection {
           ContentUnavailableView("No compose projects", systemImage: "shippingbox",
