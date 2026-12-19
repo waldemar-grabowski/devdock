@@ -70,6 +70,11 @@ struct MenuBarContent: View {
           openWindow(id: "main")
           NSApplication.shared.activate()
         }
+        Button("Ports") {
+          openWindow(id: "ports")
+          NSApplication.shared.activate()
+        }
+        .help("Which process and project holds each port")
         Spacer()
         Button { openSettings(); NSApplication.shared.activate() } label: { Image(systemName: "gearshape") }
           .help("Settings")
@@ -84,6 +89,8 @@ struct MenuBarContent: View {
 
   func detail(_ p: ProjectInfo) -> String {
     var d = "\(p.running)/\(p.containers.count) running"
+    let ports = ProjectsStore.publishedPorts(p)
+    if !ports.isEmpty { d += " · :" + ports.map(String.init).joined(separator: " :") }
     if let u = store.usage(project: p) {
       d += " · \(ProjectsStore.formatCPU(u.cpuPercent)) CPU · \(ProjectsStore.formatBytes(u.memoryBytes))"
     }
