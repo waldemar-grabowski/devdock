@@ -493,6 +493,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -794,6 +810,12 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func inspectComposeFile(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
     
     /**
+     * Listening TCP ports on the Mac with the owning process and, where a running compose
+     * container publishes the port, its project and service. Only the user's own processes are visible.
+     */
+    func listPorts(cancel: CancelToken?) async throws  -> [PortEntryInfo]
+    
+    /**
      * One-shot snapshot.
      */
     func listProjects(cancel: CancelToken?) async throws  -> [ProjectInfo]
@@ -1016,6 +1038,26 @@ open func inspectComposeFile(path: String, cancel: CancelToken?)async throws  ->
             completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeComposeFileInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * Listening TCP ports on the Mac with the owning process and, where a running compose
+     * container publishes the port, its project and service. Only the user's own processes are visible.
+     */
+open func listPorts(cancel: CancelToken?)async throws  -> [PortEntryInfo]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_list_ports(
+                        self.uniffiCloneHandle(),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypePortEntryInfo.lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
@@ -2307,15 +2349,17 @@ public struct ContainerInfo: Equatable, Hashable {
     public var service: String
     public var state: String
     public var status: String
+    public var ports: [PortBindingInfo]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, service: String, state: String, status: String) {
+    public init(id: String, name: String, service: String, state: String, status: String, ports: [PortBindingInfo]) {
         self.id = id
         self.name = name
         self.service = service
         self.state = state
         self.status = status
+        self.ports = ports
     }
 
     
@@ -2338,7 +2382,8 @@ public struct FfiConverterTypeContainerInfo: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 service: FfiConverterString.read(from: &buf), 
                 state: FfiConverterString.read(from: &buf), 
-                status: FfiConverterString.read(from: &buf)
+                status: FfiConverterString.read(from: &buf), 
+                ports: FfiConverterSequenceTypePortBindingInfo.read(from: &buf)
         )
     }
 
@@ -2348,6 +2393,7 @@ public struct FfiConverterTypeContainerInfo: FfiConverterRustBuffer {
         FfiConverterString.write(value.service, into: &buf)
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
+        FfiConverterSequenceTypePortBindingInfo.write(value.ports, into: &buf)
     }
 }
 
@@ -2435,6 +2481,172 @@ public func FfiConverterTypeContainerUsage_lift(_ buf: RustBuffer) throws -> Con
 #endif
 @Sendable public func FfiConverterTypeContainerUsage_lower(_ value: ContainerUsage) -> RustBuffer {
     return FfiConverterTypeContainerUsage.lower(value)
+}
+
+
+/**
+ * A published port: `host_port` on the Mac forwards to `container_port`.
+ */
+public struct PortBindingInfo: Equatable, Hashable {
+    public var hostIp: String
+    public var hostPort: UInt16
+    public var containerPort: UInt16
+    public var `protocol`: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(hostIp: String, hostPort: UInt16, containerPort: UInt16, `protocol`: String) {
+        self.hostIp = hostIp
+        self.hostPort = hostPort
+        self.containerPort = containerPort
+        self.`protocol` = `protocol`
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PortBindingInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortBindingInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortBindingInfo {
+        return
+            try PortBindingInfo(
+                hostIp: FfiConverterString.read(from: &buf), 
+                hostPort: FfiConverterUInt16.read(from: &buf), 
+                containerPort: FfiConverterUInt16.read(from: &buf), 
+                protocol: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortBindingInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.hostIp, into: &buf)
+        FfiConverterUInt16.write(value.hostPort, into: &buf)
+        FfiConverterUInt16.write(value.containerPort, into: &buf)
+        FfiConverterString.write(value.`protocol`, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortBindingInfo_lift(_ buf: RustBuffer) throws -> PortBindingInfo {
+    return try FfiConverterTypePortBindingInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePortBindingInfo_lower(_ value: PortBindingInfo) -> RustBuffer {
+    return FfiConverterTypePortBindingInfo.lower(value)
+}
+
+
+/**
+ * A listening TCP port on the Mac, who holds it, and which compose service publishes it.
+ */
+public struct PortEntryInfo: Equatable, Hashable {
+    public var port: UInt16
+    public var pid: UInt32?
+    public var process: String?
+    public var addresses: [String]
+    public var project: String?
+    public var service: String?
+    public var containerId: String?
+    public var containerPort: UInt16?
+    /**
+     * Held by the container runtime's port forwarder.
+     */
+    public var heldByRuntime: Bool
+    /**
+     * A compose service publishes the port but another process holds it, or nothing listens.
+     */
+    public var conflict: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(port: UInt16, pid: UInt32?, process: String?, addresses: [String], project: String?, service: String?, containerId: String?, containerPort: UInt16?, 
+        /**
+         * Held by the container runtime's port forwarder.
+         */heldByRuntime: Bool, 
+        /**
+         * A compose service publishes the port but another process holds it, or nothing listens.
+         */conflict: Bool) {
+        self.port = port
+        self.pid = pid
+        self.process = process
+        self.addresses = addresses
+        self.project = project
+        self.service = service
+        self.containerId = containerId
+        self.containerPort = containerPort
+        self.heldByRuntime = heldByRuntime
+        self.conflict = conflict
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PortEntryInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortEntryInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortEntryInfo {
+        return
+            try PortEntryInfo(
+                port: FfiConverterUInt16.read(from: &buf), 
+                pid: FfiConverterOptionUInt32.read(from: &buf), 
+                process: FfiConverterOptionString.read(from: &buf), 
+                addresses: FfiConverterSequenceString.read(from: &buf), 
+                project: FfiConverterOptionString.read(from: &buf), 
+                service: FfiConverterOptionString.read(from: &buf), 
+                containerId: FfiConverterOptionString.read(from: &buf), 
+                containerPort: FfiConverterOptionUInt16.read(from: &buf), 
+                heldByRuntime: FfiConverterBool.read(from: &buf), 
+                conflict: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortEntryInfo, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterOptionUInt32.write(value.pid, into: &buf)
+        FfiConverterOptionString.write(value.process, into: &buf)
+        FfiConverterSequenceString.write(value.addresses, into: &buf)
+        FfiConverterOptionString.write(value.project, into: &buf)
+        FfiConverterOptionString.write(value.service, into: &buf)
+        FfiConverterOptionString.write(value.containerId, into: &buf)
+        FfiConverterOptionUInt16.write(value.containerPort, into: &buf)
+        FfiConverterBool.write(value.heldByRuntime, into: &buf)
+        FfiConverterBool.write(value.conflict, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortEntryInfo_lift(_ buf: RustBuffer) throws -> PortEntryInfo {
+    return try FfiConverterTypePortEntryInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePortEntryInfo_lower(_ value: PortEntryInfo) -> RustBuffer {
+    return FfiConverterTypePortEntryInfo.lower(value)
 }
 
 
@@ -2674,6 +2886,54 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2789,6 +3049,56 @@ fileprivate struct FfiConverterSequenceTypeContainerUsage: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeContainerUsage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortBindingInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [PortBindingInfo]
+
+    public static func write(_ value: [PortBindingInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortBindingInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortBindingInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortBindingInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortBindingInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortEntryInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [PortEntryInfo]
+
+    public static func write(_ value: [PortEntryInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortEntryInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortEntryInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortEntryInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortEntryInfo.read(from: &buf))
         }
         return seq
     }
@@ -2913,6 +3223,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_compose_file() != 52084) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_list_ports() != 13999) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_projects() != 60401) {

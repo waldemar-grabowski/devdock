@@ -27,6 +27,10 @@ struct DevDockApp: App {
         .frame(minWidth: 760, minHeight: 440)
         .onAppear { delegate.onOpen = { url in Task { await store.up(path: url.path) } } }
     }
+    Window("Ports", id: "ports") {
+      PortsView(store: store).frame(minWidth: 640, minHeight: 320)
+    }
+    .keyboardShortcut("p", modifiers: [.command, .shift])
     MenuBarExtra(isInserted: $showMenuBarIcon) {
       MenuBarContent(store: store)
     } label: {
@@ -84,6 +88,7 @@ struct ProjectsView: View {
   @State private var container: String?
   @State private var logs = LogTail()
   @State private var importing = false
+  @Environment(\.openWindow) private var openWindow
 
   /// Sidebar tags: a project name, or "recent:<path>" for an idle recent compose file.
   static func recentTag(_ r: RecentProject) -> String { "recent:" + r.path }
@@ -135,6 +140,10 @@ struct ProjectsView: View {
       }
     }
     .toolbar {
+      ToolbarItem {
+        Button { openWindow(id: "ports") } label: { Label("Ports", systemImage: "network") }
+          .help("Which process and project holds each port on this Mac (⇧⌘P)")
+      }
       ToolbarItem {
         Button { importing = true } label: { Label("Open Compose File…", systemImage: "plus") }
           .help("Open a compose file or a folder with one, and run docker compose up")
@@ -283,6 +292,7 @@ struct ProjectDetail: View {
         TableColumn("Container", value: \.name)
         TableColumn("State", value: \.state)
         TableColumn("Status", value: \.status)
+        TableColumn("Ports") { c in PortLinks(container: c) }.width(min: 60, ideal: 90)
         TableColumn("CPU") { c in
           Text(store.usage[c.id].map { ProjectsStore.formatCPU($0.cpuPercent) } ?? "–").monospacedDigit()
         }.width(min: 50, ideal: 60)
