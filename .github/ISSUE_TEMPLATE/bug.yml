@@ -1,0 +1,21 @@
+name: Bug report
+description: Something in DevDock doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "What you did, what you expected, and what you saw instead." }
+    validations: { required: true }
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics report
+      description: "Settings → Diagnostics → Create report, then Copy. It is redacted, but read it before pasting."
+      render: text
+  - type: dropdown
+    id: os
+    attributes: { label: System, options: [macOS, Linux] }
+    validations: { required: true }
+  - type: input
+    id: runtime
+    attributes: { label: Container runtime, placeholder: "Docker Desktop, OrbStack, Colima, Docker Engine…" }
