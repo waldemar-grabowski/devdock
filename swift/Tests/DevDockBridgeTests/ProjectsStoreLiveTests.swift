@@ -216,4 +216,14 @@ import DevDockBridge
     let after = try await engine.previewCleanup(project: "devdock-cleanup-test", images: true, volumes: true, buildCache: false, cancel: nil)
     #expect(after.items.isEmpty)
   }
+
+  @Test func workspaceOfThisRepo() async throws {
+    let swiftDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized.path
+    let w = try await DevDockEngine().inspectWorkspace(dir: swiftDir, cancel: nil)
+    print("STORE: workspace \(w.git?.branch ?? "-") changed \(w.git?.changed ?? 0), \(w.manifests.map(\.kind))")
+    #expect(w.git?.branch != nil)
+    #expect(w.manifests.contains { $0.file == "Package.swift" })
+    let none = try await DevDockEngine().inspectWorkspace(dir: "/", cancel: nil)
+    #expect(none.git == nil)
+  }
 }

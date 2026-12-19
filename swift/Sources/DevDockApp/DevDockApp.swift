@@ -271,6 +271,7 @@ struct ProjectDetail: View {
   let logs: LogTail
   @State private var confirmDown = false
   @State private var cleaning = false
+  @State private var workspace: WorkspaceInfo?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -283,6 +284,7 @@ struct ProjectDetail: View {
               .font(.caption).foregroundStyle(.secondary)
               .help(project.configFiles.joined(separator: "\n"))
           }
+          if let w = workspace { WorkspaceLine(info: w) }
         }
         Spacer()
         let busy = store.busy.contains(project.name)
@@ -335,6 +337,34 @@ struct ProjectDetail: View {
       LogView(logs: logs, hasSelection: container != nil)
     }
     .padding()
+    .task(id: project.workingDir) {
+      workspace = nil
+      guard let dir = project.workingDir else { return }
+      let engine = store.engine
+      workspace = try? await withRustCancellation { try await engine.inspectWorkspace(dir: dir, cancel: $0) }
+    }
+  }
+}
+
+/// "⎇ main ↑2 ↓1 · 3 changed · 1 untracked · Node, Rust"
+struct WorkspaceLine: View {
+  let info: WorkspaceInfo
+  var body: some View {
+    HStack(spacing: 6) {
+      if let g = info.git {
+        Label(g.branch ?? "detached", systemImage: "arrow.triangle.branch")
+        if g.upstream != nil, g.ahead + g.behind > 0 { Text("↑\(g.ahead) ↓\(g.behind)").monospacedDigit() }
+        if g.conflicts > 0 { Text("\(g.conflicts) conflicts").foregroundStyle(.red) }
+        if g.changed > 0 { Text("\(g.changed) changed") }
+        if g.untracked > 0 { Text("\(g.untracked) untracked") }
+        if g.changed + g.untracked + g.conflicts == 0 { Text("clean") }
+      }
+      if !info.manifests.isEmpty {
+        Text(Array(NSOrderedSet(array: info.manifests.map(\.kind))).compactMap { $0 as? String }.joined(separator: ", "))
+          .help(info.manifests.map(\.file).joined(separator: ", "))
+      }
+    }
+    .font(.caption).foregroundStyle(.secondary)
   }
 }
 
