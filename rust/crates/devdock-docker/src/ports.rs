@@ -147,7 +147,7 @@ mod tests {
     const LSOF: &str = "p718\ncControlCenter\nf9\nn*:7000\nf10\nn*:7000\np60234\nccom.docker.backend\nf101\nn*:8084\nf102\nn[::]:8084\np900\ncnode\nf20\nn127.0.0.1:3000\n";
 
     fn project(port: u16) -> Project {
-        Project { name: "shop".into(), working_dir: None, containers: vec![Container {
+        Project { name: "shop".into(), working_dir: None, config_files: vec![], containers: vec![Container {
             id: "c1".into(), name: "shop-web-1".into(), service: "web".into(), state: "running".into(), status: "Up".into(),
             ports: vec![PortBinding { host_ip: "0.0.0.0".into(), host_port: port, container_port: 80, protocol: "tcp".into() }],
         }] }

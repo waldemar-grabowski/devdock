@@ -2772,13 +2772,27 @@ public struct ComposeFileInfo: Equatable, Hashable {
     public var path: String
     public var name: String
     public var services: [String]
+    /**
+     * Main file, then the override if any.
+     */
+    public var files: [String]
+    public var includes: [String]
+    public var profiles: [String]
+    public var serviceDetails: [ServiceInfo]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(path: String, name: String, services: [String]) {
+    public init(path: String, name: String, services: [String], 
+        /**
+         * Main file, then the override if any.
+         */files: [String], includes: [String], profiles: [String], serviceDetails: [ServiceInfo]) {
         self.path = path
         self.name = name
         self.services = services
+        self.files = files
+        self.includes = includes
+        self.profiles = profiles
+        self.serviceDetails = serviceDetails
     }
 
     
@@ -2799,7 +2813,11 @@ public struct FfiConverterTypeComposeFileInfo: FfiConverterRustBuffer {
             try ComposeFileInfo(
                 path: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                services: FfiConverterSequenceString.read(from: &buf)
+                services: FfiConverterSequenceString.read(from: &buf), 
+                files: FfiConverterSequenceString.read(from: &buf), 
+                includes: FfiConverterSequenceString.read(from: &buf), 
+                profiles: FfiConverterSequenceString.read(from: &buf), 
+                serviceDetails: FfiConverterSequenceTypeServiceInfo.read(from: &buf)
         )
     }
 
@@ -2807,6 +2825,10 @@ public struct FfiConverterTypeComposeFileInfo: FfiConverterRustBuffer {
         FfiConverterString.write(value.path, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterSequenceString.write(value.services, into: &buf)
+        FfiConverterSequenceString.write(value.files, into: &buf)
+        FfiConverterSequenceString.write(value.includes, into: &buf)
+        FfiConverterSequenceString.write(value.profiles, into: &buf)
+        FfiConverterSequenceTypeServiceInfo.write(value.serviceDetails, into: &buf)
     }
 }
 
@@ -3345,14 +3367,16 @@ public func FfiConverterTypeProjectDiskInfo_lift(_ buf: RustBuffer) throws -> Pr
 public struct ProjectInfo: Equatable, Hashable {
     public var name: String
     public var workingDir: String?
+    public var configFiles: [String]
     public var containers: [ContainerInfo]
     public var running: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, workingDir: String?, containers: [ContainerInfo], running: UInt32) {
+    public init(name: String, workingDir: String?, configFiles: [String], containers: [ContainerInfo], running: UInt32) {
         self.name = name
         self.workingDir = workingDir
+        self.configFiles = configFiles
         self.containers = containers
         self.running = running
     }
@@ -3375,6 +3399,7 @@ public struct FfiConverterTypeProjectInfo: FfiConverterRustBuffer {
             try ProjectInfo(
                 name: FfiConverterString.read(from: &buf), 
                 workingDir: FfiConverterOptionString.read(from: &buf), 
+                configFiles: FfiConverterSequenceString.read(from: &buf), 
                 containers: FfiConverterSequenceTypeContainerInfo.read(from: &buf), 
                 running: FfiConverterUInt32.read(from: &buf)
         )
@@ -3383,6 +3408,7 @@ public struct FfiConverterTypeProjectInfo: FfiConverterRustBuffer {
     public static func write(_ value: ProjectInfo, into buf: inout [UInt8]) {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.workingDir, into: &buf)
+        FfiConverterSequenceString.write(value.configFiles, into: &buf)
         FfiConverterSequenceTypeContainerInfo.write(value.containers, into: &buf)
         FfiConverterUInt32.write(value.running, into: &buf)
     }
@@ -3401,6 +3427,68 @@ public func FfiConverterTypeProjectInfo_lift(_ buf: RustBuffer) throws -> Projec
 #endif
 @Sendable public func FfiConverterTypeProjectInfo_lower(_ value: ProjectInfo) -> RustBuffer {
     return FfiConverterTypeProjectInfo.lower(value)
+}
+
+
+public struct ServiceInfo: Equatable, Hashable {
+    public var name: String
+    public var profiles: [String]
+    public var image: String?
+    public var builds: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, profiles: [String], image: String?, builds: Bool) {
+        self.name = name
+        self.profiles = profiles
+        self.image = image
+        self.builds = builds
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServiceInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServiceInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServiceInfo {
+        return
+            try ServiceInfo(
+                name: FfiConverterString.read(from: &buf), 
+                profiles: FfiConverterSequenceString.read(from: &buf), 
+                image: FfiConverterOptionString.read(from: &buf), 
+                builds: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServiceInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterSequenceString.write(value.profiles, into: &buf)
+        FfiConverterOptionString.write(value.image, into: &buf)
+        FfiConverterBool.write(value.builds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServiceInfo_lift(_ buf: RustBuffer) throws -> ServiceInfo {
+    return try FfiConverterTypeServiceInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServiceInfo_lower(_ value: ServiceInfo) -> RustBuffer {
+    return FfiConverterTypeServiceInfo.lower(value)
 }
 
 
@@ -4103,6 +4191,31 @@ fileprivate struct FfiConverterSequenceTypeProjectInfo: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeProjectInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeServiceInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [ServiceInfo]
+
+    public static func write(_ value: [ServiceInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeServiceInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ServiceInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ServiceInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeServiceInfo.read(from: &buf))
         }
         return seq
     }

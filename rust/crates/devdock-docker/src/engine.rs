@@ -15,6 +15,7 @@ use std::{
 pub const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
 const WORKDIR_LABEL: &str = "com.docker.compose.project.working_dir";
+const CONFIG_FILES_LABEL: &str = "com.docker.compose.project.config_files";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Container {
@@ -31,6 +32,8 @@ pub struct Container {
 pub struct Project {
     pub name: String,
     pub working_dir: Option<String>,
+    /// Compose files the project was started with (label set by compose; includes are not listed).
+    pub config_files: Vec<String>,
     pub containers: Vec<Container>,
 }
 
@@ -102,7 +105,9 @@ pub async fn list_projects(d: &Docker) -> Result<Vec<Project>, EngineError> {
         let labels = c.labels.unwrap_or_default();
         let Some(pname) = labels.get(PROJECT_LABEL) else { continue };
         let p = by.entry(pname.clone()).or_insert_with(|| Project {
-            name: pname.clone(), working_dir: labels.get(WORKDIR_LABEL).cloned(), containers: vec![],
+            name: pname.clone(), working_dir: labels.get(WORKDIR_LABEL).cloned(),
+            config_files: labels.get(CONFIG_FILES_LABEL).map(|f| f.split(',').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(),
+            containers: vec![],
         });
         p.containers.push(Container {
             id: c.id.unwrap_or_default(),
@@ -127,7 +132,7 @@ const CLI_PATH: &str = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.ap
 
 /// `docker --host unix://<sock> compose <args>`: argv only, minimal env. The host is passed explicitly
 /// so the CLI talks to the same daemon as the API client, whatever `docker context` is active (D-001 finding 4).
-async fn compose_cli(sock: &Path, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output, EngineError> {
+pub(crate) async fn compose_cli(sock: &Path, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output, EngineError> {
     let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
     let mut cmd = tokio::process::Command::new(bin);
     cmd.arg("--host").arg(format!("unix://{}", sock.display())).arg("compose").args(args)
@@ -167,33 +172,37 @@ pub fn resolve_compose_file(path: &Path) -> Result<PathBuf, EngineError> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposeFile {
-    /// Absolute path of the compose file.
+    /// Absolute path of the main compose file.
     pub path: String,
     /// Project name as compose resolves it (`name:` or the directory name).
     pub name: String,
+    /// Services `up` starts (no profile), sorted.
     pub services: Vec<String>,
+    /// Every file passed to compose, in order: the main file, then the override if there is one.
+    pub files: Vec<String>,
+    /// Files pulled in with `include:` (best effort, from the files' own text), absolute.
+    pub includes: Vec<String>,
+    /// All profiles any service declares, sorted.
+    pub profiles: Vec<String>,
+    /// Every service, including those only in a profile.
+    pub service_details: Vec<crate::detect::Service>,
 }
 
-/// Validates a compose file with `compose config` (interpolation, `.env`) and reads its name and services.
+/// Validates the project with `compose config` (interpolation, `.env`, include, overrides, all profiles)
+/// and reads its name, services and profiles. A folder or a default-named file also loads the override.
 pub async fn inspect_compose_file(sock: &Path, path: &Path) -> Result<ComposeFile, EngineError> {
-    let file = resolve_compose_file(path)?;
-    let file = file.canonicalize().map_err(EngineError::Io)?;
-    let dir = file.parent().unwrap_or(Path::new("/"));
-    let f = file.to_string_lossy().into_owned();
-    let out = compose_cli(sock, Some(dir), &["-f", &f, "config", "--format", "json"]).await?;
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout)
-        .map_err(|e| EngineError::Compose { code: None, stderr: format!("unexpected compose config output: {e}") })?;
-    let name = v["name"].as_str().unwrap_or_default().to_string();
-    let mut services: Vec<String> = v["services"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-    services.sort();
-    Ok(ComposeFile { path: f, name, services })
+    let files = crate::detect::files_for(path)?;
+    crate::detect::inspect(sock, &files).await
 }
 
-/// `compose -f <file> up -d` in the file's directory (so `.env` and relative paths resolve). Returns the project.
+/// `compose -f <file> [-f <override>] up -d` in the main file's directory (so `.env` and relative
+/// paths resolve). Starts the default services (no profiles). Returns the project.
 pub async fn compose_up(sock: &Path, path: &Path) -> Result<ComposeFile, EngineError> {
     let info = inspect_compose_file(sock, path).await?;
     let dir = Path::new(&info.path).parent().unwrap_or(Path::new("/")).to_path_buf();
-    compose_cli(sock, Some(&dir), &["-f", &info.path, "up", "-d", "--remove-orphans"]).await?;
+    let mut args: Vec<&str> = info.files.iter().flat_map(|f| ["-f", f.as_str()]).collect();
+    args.extend(["up", "-d", "--remove-orphans"]);
+    compose_cli(sock, Some(&dir), &args).await?;
     Ok(info)
 }
 
