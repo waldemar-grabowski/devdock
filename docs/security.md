@@ -25,3 +25,6 @@ DevDock runs other programs (docker compose, lsof, git) on behalf of the user. T
 
 ## Destructive actions
 See `cleanup` and `executor`: a plan, one-time approval, re-plan before execution, typed names for volumes, no force, and an append-only audit log.
+
+## Property and fuzz tests (DD-082)
+`tests/parsers_prop.rs` feeds arbitrary and structured random input to every parser of outside data: lsof, git status, compose config JSON, log timestamps, log line splitting and shell quoting. Each parser must never panic, and must keep its invariants (for example, line splitting does not depend on how the stream was chunked). The seed corpus in `tests/corpus/<parser>/` replays on every run; add a file there for each new bug found. This work found and fixed three bugs: a timestamp overflow, a panic on a multibyte lsof field tag, and port 0 being accepted.
