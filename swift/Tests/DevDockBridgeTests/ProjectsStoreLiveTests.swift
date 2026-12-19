@@ -151,7 +151,8 @@ import DevDockBridge
     store.startWatching()
     defer { store.stopWatching() }
     #expect(await store.up(path: dir))
-    _ = try await waitFor("ports project listed") { store.projects.contains { $0.name == "devdock-ports-test" } }
+    // the first snapshot can come while the container is still being created (no ports yet)
+    _ = try await waitFor("ports project running") { store.projects.contains { $0.name == "devdock-ports-test" && $0.running == 1 } }
     let p = try #require(store.projects.first { $0.name == "devdock-ports-test" })
     #expect(ProjectsStore.publishedPorts(p) == [18080])
     #expect(ProjectsStore.formatPorts(p.containers[0]) == "18080→80")
@@ -271,6 +272,43 @@ import DevDockBridge
     #expect(small.lines.count <= 11_000 && small.lines.count >= 10_000)
     #expect(small.trimmedLines + small.lines.count == 100_000)
     small.stop()
+    await store.down(project: "devdock-logs-test")
+  }
+
+  /// DD-036 through the bridge: F4 version, F5 kind and message, F6 log resume without gaps or repeats.
+  @Test func failuresThroughBridge() async throws {
+    let engine = DevDockEngine()
+    let v = try await engine.composeSupport()
+    print("STORE: compose \(v)")
+    do {
+      _ = try await engine.inspectComposeFile(path: "/nonexistent/devdock", cancel: nil)
+      Issue.record("expected an error")
+    } catch FfiError.Failure(let kind, let message) {
+      print("STORE: F5 \(kind): \(message)")
+      #expect(kind == .projectBroken && message.contains("/nonexistent/devdock"))
+    }
+    let store = ProjectsStore(engine: engine, defaults: try #require(UserDefaults(suiteName: "devdock-f-\(UUID())")))
+    #expect(store.recentIssue(RecentProject(name: "x", path: "/nonexistent/compose.yaml")) != nil)
+
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../spikes/logs-compose").standardized.path
+    #expect(await store.up(path: dir))
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("counter") { store.projects.first { $0.name == "devdock-logs-test" }?.containers.contains { $0.service == "counter" } == true }
+    let id = try #require(store.projects.first { $0.name == "devdock-logs-test" }?.containers.first { $0.service == "counter" }?.id)
+    let logs = LogTail()
+    logs.follow(containerId: id, engine: engine, tail: 1_000_000)
+    _ = try await waitFor("lines") { logs.lines.count > 100 && logs.position != nil }
+    logs.stop()                                   // the stream drops
+    try await Task.sleep(for: .milliseconds(800)) // lines keep coming meanwhile
+    logs.follow(containerId: id, engine: engine, keepLines: true)
+    let n = logs.lines.count
+    _ = try await waitFor("more lines") { logs.lines.count > n + 100 }
+    logs.stop()
+    let expect = (1...).lazy.flatMap { [String($0), "\($0)-b"] }.prefix(logs.lines.count)
+    print("STORE: F6 \(logs.lines.count) lines across a reconnect")
+    #expect(Array(expect) == logs.lines)
     await store.down(project: "devdock-logs-test")
   }
 }

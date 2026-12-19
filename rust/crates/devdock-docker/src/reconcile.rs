@@ -68,7 +68,7 @@ mod tests {
     fn c(id: &str, svc: &str, state: &str) -> Container {
         Container { id: id.into(), name: format!("n-{id}"), service: svc.into(), state: state.into(), status: String::new(), ports: vec![] }
     }
-    fn p(name: &str, cs: Vec<Container>) -> Project { Project { name: name.into(), working_dir: None, config_files: vec![], containers: cs } }
+    fn p(name: &str, cs: Vec<Container>) -> Project { Project { name: name.into(), working_dir: None, config_files: vec![], broken: None, containers: cs } }
 
     #[test]
     fn publishes_on_connect_and_changes_only() {

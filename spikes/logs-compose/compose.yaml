@@ -5,3 +5,8 @@ services:
     image: busybox:1.36
     command: ["sh", "-c", "seq 1 100000; sleep 3600"]
     init: true
+  # F6 log resume test: 1, 1-b, 2, 2-b, ... every 10 ms
+  counter:
+    image: busybox:1.36
+    command: ["sh", "-c", "i=0; while true; do i=$$((i+1)); echo $$i; echo $$i-b; sleep 0.01; done"]
+    init: true

@@ -37,6 +37,23 @@ public final class ProjectsStore {
 
   public var isConnected: Bool { if case .connected = connection { true } else { false } }
 
+  /// DD-036: why the runtime is unavailable, when it is.
+  public var failureKind: FailureKindInfo? { if case .disconnected(_, _, let k) = connection { k } else { nil } }
+
+  /// F4: nil when `docker compose` is usable; otherwise why compose features are disabled.
+  public private(set) var composeIssue: String?
+  public private(set) var composeVersion: String?
+  public func checkCompose() async {
+    let engine = self.engine
+    do { composeVersion = try await engine.composeSupport(); composeIssue = nil }
+    catch { composeVersion = nil; composeIssue = Self.describe(error) }
+  }
+
+  /// F5: a recent whose compose file is gone is broken (not removed: the user may restore it).
+  public func recentIssue(_ r: RecentProject) -> String? {
+    FileManager.default.fileExists(atPath: r.path) ? nil : "compose file missing: \(r.path)"
+  }
+
   /// Running containers across all projects (menu-bar badge).
   public var runningContainers: Int { projects.reduce(0) { $0 + Int($1.running) } }
 
@@ -50,6 +67,7 @@ public final class ProjectsStore {
   /// Returns false and sets `lastError` on failure.
   @discardableResult
   public func up(path: String) async -> Bool {
+    if let issue = composeIssue { lastError = issue; return false }
     let engine = self.engine
     do {
       let info = try await withRustCancellation { try await engine.inspectComposeFile(path: path, cancel: $0) }
@@ -82,6 +100,7 @@ public final class ProjectsStore {
   public static func describe(_ error: any Error) -> String {
     switch error {
     case FfiError.Docker(let m): return m
+    case FfiError.Failure(_, let m): return m
     case FfiError.Internal(let m): return "Internal error: \(m)"
     case FfiError.Cancelled: return "Cancelled"
     default: return error.localizedDescription
@@ -123,6 +142,7 @@ public final class ProjectsStore {
   /// Starts the Rust watcher (reconnects and resyncs on its own). Idempotent.
   public func startWatching() {
     guard subscription == nil else { return }
+    Task { await checkCompose() }
     // Snapshots are full state, so dropping all but the newest under load is safe.
     let (stream, cont) = AsyncStream<WatchEvent>.makeStream(bufferingPolicy: .bufferingNewest(32))
     do {
@@ -399,6 +419,8 @@ public final class LogTail {
   public init(limit: Int = 100_000) { self.limit = limit }
 
   public private(set) var containerId: String?
+  /// Where the stream got to (F6): resuming continues after it, without gaps or repeats.
+  public private(set) var position: (ts: String, count: UInt32)?
 
   /// Lines matching `search` (all lines when it is empty).
   public var visibleLines: [String] {
@@ -408,15 +430,19 @@ public final class LogTail {
   public func text(of ls: [String]) -> String { ls.joined(separator: "\n") }
 
   /// Starts following `containerId`. With `keepLines` (resuming the same container after its
-  /// stream ended, e.g. on restart) old lines stay and only new ones are fetched (tail 0).
+  /// stream ended or dropped, F6) old lines stay and the stream continues from `position`.
   public func follow(containerId: String, engine: DevDockEngine, tail: UInt32 = 200, keepLines: Bool = false) {
     stop()
-    if !keepLines { lines = []; droppedLines = 0; trimmedLines = 0 }
+    if !keepLines || self.containerId != containerId { lines = []; droppedLines = 0; trimmedLines = 0; position = nil }
+    let resume = position
     ended = nil
     self.containerId = containerId
     let (stream, cont) = AsyncStream<LogEvent>.makeStream(bufferingPolicy: .unbounded)
     let listener = LogStreamListener(cont)
-    do { subscription = try engine.followLogs(containerId: containerId, tail: tail, listener: listener) }
+    do {
+      subscription = try engine.followLogs(containerId: containerId, tail: resume == nil ? tail : 0,
+                                           resumeTs: resume?.ts, resumeCount: resume?.count ?? 0, listener: listener)
+    }
     catch { ended = .some("\(error)"); return }
     pump = Task { [weak self] in
       for await e in stream {
@@ -424,6 +450,7 @@ public final class LogTail {
         var consumed = 0
         switch e {
         case .lines(let ls): self.append(ls); consumed = ls.count
+        case .position(let ts, let n): self.position = (ts, n)
         case .end(let err): self.ended = .some(err)
         }
         self.droppedLines += listener.consumed(consumed)
@@ -446,10 +473,10 @@ public final class LogTail {
   }
 
   /// Stops and forgets everything (the container is gone or deselected).
-  public func clear() { stop(); lines = []; ended = nil; containerId = nil; droppedLines = 0; trimmedLines = 0 }
+  public func clear() { stop(); lines = []; ended = nil; containerId = nil; droppedLines = 0; trimmedLines = 0; position = nil }
 }
 
-enum LogEvent: Sendable { case lines([String]), end(String?) }
+enum LogEvent: Sendable { case lines([String]), position(String, UInt32), end(String?) }
 
 /// Backpressure: at most `maxQueuedLines` lines wait for the main actor; beyond that a batch is
 /// dropped and counted, so memory stays bounded however fast a container logs.
@@ -467,6 +494,7 @@ final class LogStreamListener: LogListener, @unchecked Sendable {
     lock.unlock()
     continuation.yield(.lines(lines))
   }
+  func onPosition(ts: String, sameTsCount: UInt32) { continuation.yield(.position(ts, sameTsCount)) }
   func onEnd(error: String?) { continuation.yield(.end(error)); continuation.finish() }
   /// Called by the consumer after each event with the lines it handled; returns new drops.
   func consumed(_ n: Int) -> Int {

@@ -6,7 +6,12 @@ use std::{path::Path, time::Duration};
 fn sample_up() {
     let bin = devdock_docker::resolve_docker_bin().unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spikes/sample-compose");
-    assert!(devdock_docker::compose(&bin, &dir, &["up", "-d"]).unwrap().status.success());
+    // tests in this file run in parallel and both bring the project up: one may lose the race
+    for _ in 0..3 {
+        if devdock_docker::compose(&bin, &dir, &["up", "-d"]).unwrap().status.success() { return; }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    panic!("sample project did not come up");
 }
 
 async fn state(d: &bollard::Docker, id: &str) -> String {

@@ -18,9 +18,22 @@ pub fn candidate_sockets() -> Vec<PathBuf> {
 pub fn discover_socket() -> Option<PathBuf> { candidate_sockets().into_iter().find(|p| p.exists()) }
 
 /// Connect and negotiate the API version (bollard's default can be newer than the daemon's).
-pub async fn connect(sock: &std::path::Path) -> Result<Docker, bollard::errors::Error> {
-    let d = Docker::connect_with_unix(sock.to_str().unwrap(), 10, bollard::API_DEFAULT_VERSION)?;
-    d.negotiate_version().await
+/// Probes the socket first so a missing socket (F1) and a permission problem (F3) get their own
+/// errors naming the path, instead of a generic transport error.
+pub async fn connect(sock: &std::path::Path) -> Result<Docker, engine::EngineError> {
+    use engine::EngineError;
+    let path = sock.to_path_buf();
+    let probe = tokio::task::spawn_blocking(move || std::os::unix::net::UnixStream::connect(&path)).await
+        .map_err(|e| EngineError::Io(std::io::Error::other(e.to_string())))?;
+    match probe {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(EngineError::PermissionDenied(sock.display().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(EngineError::NoSocket),
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Err(EngineError::Unreachable(format!("{} refused the connection (is the runtime running?)", sock.display()))),
+        Err(e) => return Err(EngineError::Unreachable(format!("{}: {e}", sock.display()))),
+    }
+    let d = Docker::connect_with_unix(sock.to_str().unwrap_or_default(), 10, bollard::API_DEFAULT_VERSION)?;
+    Ok(d.negotiate_version().await?)
 }
 
 /// Container names grouped by `com.docker.compose.project` label.
@@ -44,7 +57,9 @@ pub fn resolve_docker_bin() -> Option<PathBuf> {
 /// Run `docker compose <args>` via argv (no shell, minimal env).
 pub fn compose(bin: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new(bin).arg("compose").args(args).current_dir(dir).env_clear()
-        .env("HOME", std::env::var("HOME").unwrap_or_default()).output()
+        .env("HOME", std::env::var("HOME").unwrap_or_default())
+        // credential helpers (docker-credential-desktop) must be findable for pulls
+        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin").output()
 }
 
 pub mod engine;

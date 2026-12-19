@@ -821,6 +821,11 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func composeDown(name: String, cancel: CancelToken?) async throws 
     
     /**
+     * F4: the docker compose version, or an error (kind ComposeUnavailable) saying why compose features are off.
+     */
+    func composeSupport() async throws  -> String
+    
+    /**
      * `compose up -d` for a compose file or folder; returns what was started.
      */
     func composeUp(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
@@ -840,7 +845,7 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
-    func followLogs(containerId: String, tail: UInt32, listener: LogListener) throws  -> Subscription
+    func followLogs(containerId: String, tail: UInt32, resumeTs: String?, resumeCount: UInt32, listener: LogListener) throws  -> Subscription
     
     /**
      * Validates a compose file (or a folder containing one) and returns its project name and services.
@@ -1081,6 +1086,25 @@ open func composeDown(name: String, cancel: CancelToken?)async throws   {
 }
     
     /**
+     * F4: the docker compose version, or an error (kind ComposeUnavailable) saying why compose features are off.
+     */
+open func composeSupport()async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_compose_support(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
      * `compose up -d` for a compose file or folder; returns what was started.
      */
 open func composeUp(path: String, cancel: CancelToken?)async throws  -> ComposeFileInfo  {
@@ -1142,13 +1166,15 @@ open func executeCleanup(project: String?, images: Bool, volumes: Bool, buildCac
     /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
-open func followLogs(containerId: String, tail: UInt32, listener: LogListener)throws  -> Subscription  {
+open func followLogs(containerId: String, tail: UInt32, resumeTs: String?, resumeCount: UInt32, listener: LogListener)throws  -> Subscription  {
     return try  FfiConverterTypeSubscription_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in
     uniffi_devdock_ffi_fn_method_devdockengine_follow_logs(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(containerId),
         FfiConverterUInt32.lower(tail),
+        FfiConverterOptionString.lower(resumeTs),
+        FfiConverterUInt32.lower(resumeCount),
         FfiConverterTypeLogListener_lower(listener),uniffiCallStatus
     )
 })
@@ -1669,6 +1695,11 @@ public protocol LogListener: AnyObject, Sendable {
     func onLines(lines: [String]) 
     
     /**
+     * Position after the last batch; pass it back to `follow_logs` as `resume_ts`/`resume_count` to continue without gaps or repeats (F6).
+     */
+    func onPosition(ts: String, sameTsCount: UInt32) 
+    
+    /**
      * Called once when the stream ends; `error` is None on a clean end.
      */
     func onEnd(error: String?) 
@@ -1740,6 +1771,19 @@ open func onLines(lines: [String])  {try! rustCall() {
 }
     
     /**
+     * Position after the last batch; pass it back to `follow_logs` as `resume_ts`/`resume_count` to continue without gaps or repeats (F6).
+     */
+open func onPosition(ts: String, sameTsCount: UInt32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_loglistener_on_position(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(ts),
+        FfiConverterUInt32.lower(sameTsCount),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Called once when the stream ends; `error` is None on a clean end.
      */
 open func onEnd(error: String?)  {try! rustCall() {
@@ -1794,6 +1838,34 @@ fileprivate struct UniffiCallbackInterfaceLogListener {
                 }
                 return uniffiObj.onLines(
                      lines: try FfiConverterSequenceString.lift(lines)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onPosition: { (
+            uniffiHandle: UInt64,
+            ts: RustBuffer,
+            sameTsCount: UInt32,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let ts = ts
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeLogListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPosition(
+                     ts: try FfiConverterString.lift(ts),
+                     sameTsCount: try FfiConverterUInt32.lift(sameTsCount)
                 )
             }
 
@@ -3595,15 +3667,17 @@ public struct ProjectInfo: Equatable, Hashable {
     public var name: String
     public var workingDir: String?
     public var configFiles: [String]
+    public var broken: String?
     public var containers: [ContainerInfo]
     public var running: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, workingDir: String?, configFiles: [String], containers: [ContainerInfo], running: UInt32) {
+    public init(name: String, workingDir: String?, configFiles: [String], broken: String?, containers: [ContainerInfo], running: UInt32) {
         self.name = name
         self.workingDir = workingDir
         self.configFiles = configFiles
+        self.broken = broken
         self.containers = containers
         self.running = running
     }
@@ -3627,6 +3701,7 @@ public struct FfiConverterTypeProjectInfo: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 workingDir: FfiConverterOptionString.read(from: &buf), 
                 configFiles: FfiConverterSequenceString.read(from: &buf), 
+                broken: FfiConverterOptionString.read(from: &buf), 
                 containers: FfiConverterSequenceTypeContainerInfo.read(from: &buf), 
                 running: FfiConverterUInt32.read(from: &buf)
         )
@@ -3636,6 +3711,7 @@ public struct FfiConverterTypeProjectInfo: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.workingDir, into: &buf)
         FfiConverterSequenceString.write(value.configFiles, into: &buf)
+        FfiConverterOptionString.write(value.broken, into: &buf)
         FfiConverterSequenceTypeContainerInfo.write(value.containers, into: &buf)
         FfiConverterUInt32.write(value.running, into: &buf)
     }
@@ -3920,7 +3996,7 @@ public enum ConnectionState: Equatable, Hashable {
     case connecting
     case connected(socket: String, apiVersion: String
     )
-    case disconnected(reason: String, retryInMs: UInt64
+    case disconnected(reason: String, retryInMs: UInt64, kind: FailureKindInfo
     )
 
 
@@ -3948,7 +4024,7 @@ public struct FfiConverterTypeConnectionState: FfiConverterRustBuffer {
         case 2: return .connected(socket: try FfiConverterString.read(from: &buf), apiVersion: try FfiConverterString.read(from: &buf)
         )
         
-        case 3: return .disconnected(reason: try FfiConverterString.read(from: &buf), retryInMs: try FfiConverterUInt64.read(from: &buf)
+        case 3: return .disconnected(reason: try FfiConverterString.read(from: &buf), retryInMs: try FfiConverterUInt64.read(from: &buf), kind: try FfiConverterTypeFailureKindInfo.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -3969,10 +4045,11 @@ public struct FfiConverterTypeConnectionState: FfiConverterRustBuffer {
             FfiConverterString.write(apiVersion, into: &buf)
             
         
-        case let .disconnected(reason,retryInMs):
+        case let .disconnected(reason,retryInMs,kind):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(reason, into: &buf)
             FfiConverterUInt64.write(retryInMs, into: &buf)
+            FfiConverterTypeFailureKindInfo.write(kind, into: &buf)
             
         }
     }
@@ -3995,6 +4072,103 @@ public func FfiConverterTypeConnectionState_lift(_ buf: RustBuffer) throws -> Co
 
 
 
+/**
+ * DD-036 failure kinds, so Swift can pick the right state (onboarding, banner, disabled feature).
+ */
+
+public enum FailureKindInfo: Equatable, Hashable {
+    
+    case noRuntime
+    case permissionDenied
+    case unreachable
+    case composeUnavailable
+    case projectBroken
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FailureKindInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFailureKindInfo: FfiConverterRustBuffer {
+    typealias SwiftType = FailureKindInfo
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FailureKindInfo {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .noRuntime
+        
+        case 2: return .permissionDenied
+        
+        case 3: return .unreachable
+        
+        case 4: return .composeUnavailable
+        
+        case 5: return .projectBroken
+        
+        case 6: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FailureKindInfo, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .noRuntime:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .permissionDenied:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unreachable:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .composeUnavailable:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .projectBroken:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFailureKindInfo_lift(_ buf: RustBuffer) throws -> FailureKindInfo {
+    return try FfiConverterTypeFailureKindInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFailureKindInfo_lower(_ value: FailureKindInfo) -> RustBuffer {
+    return FfiConverterTypeFailureKindInfo.lower(value)
+}
+
+
+
 public 
 enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -4004,6 +4178,11 @@ enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     )
     case Cancelled
     case Docker(message: String
+    )
+    /**
+     * A classified failure (DD-036); `message` is ready to show.
+     */
+    case Failure(kind: FailureKindInfo, message: String
     )
 
     
@@ -4041,6 +4220,10 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
         case 3: return .Docker(
             message: try FfiConverterString.read(from: &buf)
             )
+        case 4: return .Failure(
+            kind: try FfiConverterTypeFailureKindInfo.read(from: &buf), 
+            message: try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4064,6 +4247,12 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
         
         case let .Docker(message):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .Failure(kind,message):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeFailureKindInfo.write(kind, into: &buf)
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -4672,6 +4861,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_down() != 61251) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_support() != 36454) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_up() != 61833) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4681,7 +4873,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_execute_cleanup() != 46343) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_devdock_ffi_checksum_method_devdockengine_follow_logs() != 13127) {
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_follow_logs() != 23615) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_compose_file() != 52084) {
@@ -4738,7 +4930,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_loglistener_on_lines() != 43564) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_devdock_ffi_checksum_method_loglistener_on_end() != 25237) {
+    if (uniffi_devdock_ffi_checksum_method_loglistener_on_position() != 35325) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_loglistener_on_end() != 51894) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_projectslistener_on_connection() != 34364) {

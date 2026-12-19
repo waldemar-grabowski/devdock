@@ -109,7 +109,7 @@ struct MenuBarContent: View {
       switch store.connection {
       case .connected(_, let api): Text("API \(api)").font(.caption).foregroundStyle(.secondary)
       case .connecting: Text("Connecting…").font(.caption).foregroundStyle(.secondary)
-      case .disconnected(_, let retry): Text("Retry in \(max(1, retry / 1000)) s").font(.caption).foregroundStyle(.orange)
+      case .disconnected(_, let retry, let kind): Text(kind == .noRuntime ? "No runtime" : "Retry in \(max(1, retry / 1000)) s").font(.caption).foregroundStyle(.orange)
       }
     }
     .padding(8)
