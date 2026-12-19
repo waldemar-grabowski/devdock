@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The main window may use DevDock's own commands and listen to its events.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open", "clipboard-manager:allow-write-text", "core:window:allow-set-theme", "core:window:allow-hide"]
 }

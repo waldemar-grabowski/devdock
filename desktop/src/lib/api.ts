@@ -43,3 +43,28 @@ export const formatCPU = (p: number) => (p < 10 ? `${p.toFixed(1)}%` : `${Math.r
 export function abbreviate(path: string, home: string | null): string {
   return home && path.startsWith(home) ? "~" + path.slice(home.length) : path;
 }
+
+export type PortEntry = { port: number; pid: number | null; process: string | null; addresses: string[]; project: string | null;
+  service: string | null; container_id: string | null; container_port: number | null; held_by_runtime: boolean; conflict: boolean };
+export type ProjectDisk = { project: string; containers_bytes: number; images: { id: string; tag: string; bytes: number; shared: boolean }[];
+  images_exclusive_bytes: number; volumes: { name: string; bytes: number | null; in_use: boolean }[]; volumes_bytes: number; total_bytes: number };
+export type DiskReport = { projects: ProjectDisk[]; images_total_bytes: number; volumes_total_bytes: number; containers_total_bytes: number;
+  build_cache_bytes: number; build_cache_reclaimable_bytes: number };
+export type CleanupKind = "Container" | "Image" | "Volume" | "BuildCache";
+export type CleanupItem = { kind: CleanupKind; id: string; name: string; bytes: number; project: string | null; reason: string };
+export type CleanupPreview = { plan_id: string; project: string | null; items: CleanupItem[]; total_bytes: number; kept: string[] };
+export type CleanupReport = { outcome: string; results: { item: CleanupItem; error: string | null }[]; freed_bytes: number; refused: string | null };
+export type CleanupScope = { project: string | null; images: boolean; volumes: boolean; build_cache: boolean };
+export type AuditEntry = { id: number; ts_ms: number; actor: string; action: string; target: string; outcome: string; detail_json: string };
+
+export const tools = {
+  ports: () => invoke<PortEntry[]>("list_ports"),
+  disk: () => invoke<DiskReport>("disk_usage"),
+  previewCleanup: (scope: CleanupScope) => invoke<CleanupPreview>("preview_cleanup", { scope }),
+  approveCleanup: (planId: string) => invoke<string>("approve_cleanup", { planId }),
+  executeCleanup: (scope: CleanupScope, planId: string, token: string, typedVolumeNames: string[]) =>
+    invoke<CleanupReport>("execute_cleanup", { scope, planId, token, typedVolumeNames }),
+  audit: (limit = 200) => invoke<AuditEntry[]>("audit_log", { limit }),
+  shellCommand: (id: string) => invoke<string>("shell_command", { id }),
+  composeUp: (path: string) => invoke<{ name: string }>("compose_up", { path }),
+};
