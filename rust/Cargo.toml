@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/devdock-ffi", "crates/devdock-docker", "xtask"]
+members = ["crates/devdock-ffi", "crates/devdock-docker", "xtask", "crates/devdock-store"]
 
 [workspace.package]
 edition = "2024"
