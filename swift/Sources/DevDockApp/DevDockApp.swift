@@ -89,6 +89,12 @@ struct ProjectsView: View {
   static func recentTag(_ r: RecentProject) -> String { "recent:" + r.path }
 
   var body: some View {
+    split
+      .onAppear { store.statsViewerAppeared() }
+      .onDisappear { store.statsViewerDisappeared() }
+  }
+
+  var split: some View {
     NavigationSplitView {
       List(selection: $selection) {
         Section("Projects") {
@@ -277,6 +283,13 @@ struct ProjectDetail: View {
         TableColumn("Container", value: \.name)
         TableColumn("State", value: \.state)
         TableColumn("Status", value: \.status)
+        TableColumn("CPU") { c in
+          Text(store.usage[c.id].map { ProjectsStore.formatCPU($0.cpuPercent) } ?? "–").monospacedDigit()
+        }.width(min: 50, ideal: 60)
+        TableColumn("Memory") { c in
+          Text(store.usage[c.id].map { ProjectsStore.formatBytes($0.memoryBytes) } ?? "–").monospacedDigit()
+            .help(store.usage[c.id].map { "Limit \(ProjectsStore.formatBytes($0.memoryLimitBytes))" } ?? "")
+        }.width(min: 60, ideal: 80)
       }
       .frame(minHeight: 120, maxHeight: 200)
       .contextMenu(forSelectionType: String.self) { ids in

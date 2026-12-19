@@ -155,6 +155,33 @@ pub trait ProjectsListener: Send + Sync {
     fn on_projects(&self, projects: Vec<ProjectInfo>);
 }
 
+/// CPU and memory of one running container.
+#[derive(uniffi::Record, Clone)]
+pub struct ContainerUsage {
+    pub id: String,
+    /// Percent of one CPU (200 = two cores), like `docker stats`.
+    pub cpu_percent: f64,
+    pub memory_bytes: u64,
+    pub memory_limit_bytes: u64,
+}
+
+#[uniffi::export(with_foreign)]
+pub trait StatsListener: Send + Sync {
+    /// Every running compose container's usage; containers not listed are not running.
+    fn on_stats(&self, usage: Vec<ContainerUsage>);
+}
+
+struct StatsSinkImpl(Arc<dyn StatsListener>);
+impl devdock_docker::stats::StatsSink for StatsSinkImpl {
+    fn stats(&self, usage: std::collections::HashMap<String, devdock_docker::stats::Usage>) {
+        let v = usage.into_iter().map(|(id, u)| ContainerUsage {
+            id, cpu_percent: u.cpu_percent, memory_bytes: u.memory_bytes, memory_limit_bytes: u.memory_limit_bytes,
+        }).collect();
+        let l = self.0.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.on_stats(v)));
+    }
+}
+
 #[uniffi::export(with_foreign)]
 pub trait LogListener: Send + Sync {
     fn on_line(&self, line: String);
@@ -202,6 +229,16 @@ impl DevDockEngine {
     pub fn watch_projects(&self, listener: Arc<dyn ProjectsListener>) -> Result<Arc<Subscription>, FfiError> {
         guard(|| {
             let t = runtime().spawn(eng::watch(Sink(listener), Duration::from_millis(150)));
+            Arc::new(Subscription { handle: t.abort_handle() })
+        })
+    }
+
+    /// Samples CPU and memory of every running compose container every `interval_ms`
+    /// (at least 500) until the subscription is cancelled.
+    pub fn watch_stats(&self, interval_ms: u32, listener: Arc<dyn StatsListener>) -> Result<Arc<Subscription>, FfiError> {
+        guard(|| {
+            let iv = Duration::from_millis(interval_ms.max(500) as u64);
+            let t = runtime().spawn(devdock_docker::stats::watch_stats(StatsSinkImpl(listener), iv));
             Arc::new(Subscription { handle: t.abort_handle() })
         })
     }

@@ -130,6 +130,63 @@ public final class ProjectsStore {
     try? subscription?.cancel()
     subscription = nil
     pump?.cancel(); pump = nil
+    stopStats()
+  }
+
+  // MARK: Resource usage
+
+  /// Latest CPU/memory per running container id. Empty until the first sample (about one interval).
+  public private(set) var usage: [String: ContainerUsage] = [:]
+  private var statsSubscription: Subscription?
+  private var statsPump: Task<Void, Never>?
+
+  public var isSamplingStats: Bool { statsSubscription != nil }
+
+  /// Views that show usage call these on appear/disappear; sampling runs while at least one is visible.
+  private var statsViewers = 0
+  public func statsViewerAppeared() { statsViewers += 1; if statsViewers == 1 { startStats() } }
+  public func statsViewerDisappeared() { statsViewers = max(0, statsViewers - 1); if statsViewers == 0 { stopStats() } }
+
+  /// Samples usage every `intervalMs`. Separate from `startWatching` so the app can sample
+  /// only while someone is looking (a window or the menu is open). Idempotent.
+  public func startStats(intervalMs: UInt32 = 2000) {
+    guard statsSubscription == nil else { return }
+    let (stream, cont) = AsyncStream<[ContainerUsage]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    do {
+      statsSubscription = try engine.watchStats(intervalMs: intervalMs, listener: StatsStreamListener(cont))
+    } catch {
+      lastError = Self.describe(error); cont.finish(); return
+    }
+    statsPump = Task { [weak self] in
+      for await batch in stream {
+        guard let self else { return }
+        self.usage = Dictionary(batch.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+      }
+    }
+  }
+
+  public func stopStats() {
+    try? statsSubscription?.cancel(); statsSubscription = nil
+    statsPump?.cancel(); statsPump = nil
+    usage = [:]
+  }
+
+  /// Sum over a project's running containers, nil when nothing was sampled for it.
+  public func usage(project: ProjectInfo) -> (cpuPercent: Double, memoryBytes: UInt64)? {
+    let us = project.containers.compactMap { usage[$0.id] }
+    guard !us.isEmpty else { return nil }
+    return (us.reduce(0) { $0 + $1.cpuPercent }, us.reduce(0) { $0 + $1.memoryBytes })
+  }
+
+  /// Sum over every running compose container.
+  public var totalUsage: (cpuPercent: Double, memoryBytes: UInt64)? {
+    guard !usage.isEmpty else { return nil }
+    return (usage.values.reduce(0) { $0 + $1.cpuPercent }, usage.values.reduce(0) { $0 + $1.memoryBytes })
+  }
+
+  public static func formatCPU(_ p: Double) -> String { p < 10 ? String(format: "%.1f%%", p) : String(format: "%.0f%%", p) }
+  public static func formatBytes(_ b: UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(clamping: b), countStyle: .memory)
   }
 
   /// Container ids with an action in flight.
@@ -210,6 +267,12 @@ final class WatchListener: ProjectsListener {
   init(_ c: AsyncStream<WatchEvent>.Continuation) { continuation = c }
   func onConnection(state: ConnectionState) { continuation.yield(.connection(state)) }
   func onProjects(projects: [ProjectInfo]) { continuation.yield(.projects(projects)) }
+}
+
+final class StatsStreamListener: StatsListener {
+  let continuation: AsyncStream<[ContainerUsage]>.Continuation
+  init(_ c: AsyncStream<[ContainerUsage]>.Continuation) { continuation = c }
+  func onStats(usage: [ContainerUsage]) { continuation.yield(usage) }
 }
 
 /// Follows one container's logs; keeps the last `limit` lines.
