@@ -73,7 +73,7 @@ async fn watch_backs_off_without_daemon() {
     let w = tokio::spawn(engine::watch_with(S(tx), Duration::from_millis(150), || Ok("/nonexistent/docker.sock".into())));
     let mut retries = vec![];
     while retries.len() < 2 {
-        if let Ev::Conn(Connection::Disconnected { reason, retry_in_ms }) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap() {
+        if let Ev::Conn(Connection::Disconnected { reason, retry_in_ms, .. }) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap() {
             println!("disconnected: {reason}, retry in {retry_in_ms} ms"); retries.push(retry_in_ms);
         }
     }

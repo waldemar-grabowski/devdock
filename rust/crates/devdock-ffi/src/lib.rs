@@ -14,10 +14,18 @@ pub enum FfiError {
     Cancelled,
     #[error("{message}")]
     Docker { message: String },
+    /// A classified failure (DD-036); `message` is ready to show.
+    #[error("{message}")]
+    Failure { kind: m1::FailureKindInfo, message: String },
 }
 
 impl From<devdock_docker::engine::EngineError> for FfiError {
-    fn from(e: devdock_docker::engine::EngineError) -> Self { FfiError::Docker { message: e.to_string() } }
+    fn from(e: devdock_docker::engine::EngineError) -> Self {
+        match e.kind() {
+            devdock_docker::engine::FailureKind::Other => FfiError::Docker { message: e.to_string() },
+            k => FfiError::Failure { kind: k.into(), message: e.to_string() },
+        }
+    }
 }
 
 #[uniffi::export(with_foreign)]
@@ -130,7 +138,7 @@ impl DevDockEngine {
 mod m1 {
 use super::*;
 use devdock_docker::engine::{self as eng, Connection, ProjectAction};
-use futures_util::StreamExt;
+
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ContainerInfo { pub id: String, pub name: String, pub service: String, pub state: String, pub status: String, pub ports: Vec<PortBindingInfo> }
@@ -164,19 +172,30 @@ impl From<devdock_docker::ports::PortEntry> for PortEntryInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub config_files: Vec<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
+pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub config_files: Vec<String>, pub broken: Option<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ConnectionState {
     Connecting,
     Connected { socket: String, api_version: String },
-    Disconnected { reason: String, retry_in_ms: u64 },
+    Disconnected { reason: String, retry_in_ms: u64, kind: FailureKindInfo },
+}
+
+/// DD-036 failure kinds, so Swift can pick the right state (onboarding, banner, disabled feature).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FailureKindInfo { NoRuntime, PermissionDenied, Unreachable, ComposeUnavailable, ProjectBroken, Other }
+impl From<eng::FailureKind> for FailureKindInfo {
+    fn from(k: eng::FailureKind) -> Self {
+        use eng::FailureKind as K;
+        match k { K::NoRuntime => Self::NoRuntime, K::PermissionDenied => Self::PermissionDenied, K::Unreachable => Self::Unreachable,
+            K::ComposeUnavailable => Self::ComposeUnavailable, K::ProjectBroken => Self::ProjectBroken, K::Other => Self::Other }
+    }
 }
 
 impl From<eng::Project> for ProjectInfo {
     fn from(p: eng::Project) -> Self {
         let running = p.running() as u32;
-        ProjectInfo { name: p.name, working_dir: p.working_dir, config_files: p.config_files, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
+        ProjectInfo { name: p.name, working_dir: p.working_dir, config_files: p.config_files, broken: p.broken, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
             id: c.id, name: c.name, service: c.service, state: c.state, status: c.status,
             ports: c.ports.into_iter().map(|b| PortBindingInfo { host_ip: b.host_ip, host_port: b.host_port, container_port: b.container_port, protocol: b.protocol }).collect() }).collect() }
     }
@@ -185,7 +204,7 @@ impl From<Connection> for ConnectionState {
     fn from(c: Connection) -> Self { match c {
         Connection::Connecting => Self::Connecting,
         Connection::Connected { socket, api_version } => Self::Connected { socket, api_version },
-        Connection::Disconnected { reason, retry_in_ms } => Self::Disconnected { reason, retry_in_ms },
+        Connection::Disconnected { reason, retry_in_ms, kind } => Self::Disconnected { reason, retry_in_ms, kind: kind.into() },
     } }
 }
 
@@ -314,6 +333,8 @@ impl devdock_docker::stats::StatsSink for StatsSinkImpl {
 pub trait LogListener: Send + Sync {
     /// A batch of lines, in order (at most 1000, at least every 50 ms while lines arrive).
     fn on_lines(&self, lines: Vec<String>);
+    /// Position after the last batch; pass it back to `follow_logs` as `resume_ts`/`resume_count` to continue without gaps or repeats (F6).
+    fn on_position(&self, ts: String, same_ts_count: u32);
     /// Called once when the stream ends; `error` is None on a clean end.
     fn on_end(&self, error: Option<String>);
 }
@@ -351,7 +372,7 @@ where T: Send + 'static {
 
 async fn container(id: String, action: ProjectAction, cancel: Option<Arc<CancelToken>>) -> Result<(), FfiError> {
     cancellable(cancel, async move {
-        let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+        let d = devdock_docker::connect(&eng::socket()?).await?;
         Ok(eng::container_action(&d, &id, action).await?)
     }).await
 }
@@ -366,6 +387,11 @@ impl DevDockEngine {
             let t = runtime().spawn(eng::watch_full(Sink(listener), opts, eng::socket));
             Arc::new(Subscription { handle: t.abort_handle() })
         })
+    }
+
+    /// F4: the docker compose version, or an error (kind ComposeUnavailable) saying why compose features are off.
+    pub async fn compose_support(&self) -> Result<String, FfiError> {
+        cancellable(None, async { Ok(eng::compose_support().await?) }).await
     }
 
     /// Relist now (call after the Mac wakes). If the connection died while asleep, this reconnects
@@ -386,7 +412,7 @@ impl DevDockEngine {
     /// container publishes the port, its project and service. Only the user's own processes are visible.
     pub async fn list_ports(&self, cancel: Option<Arc<CancelToken>>) -> Result<Vec<PortEntryInfo>, FfiError> {
         cancellable(cancel, async {
-            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let d = devdock_docker::connect(&eng::socket()?).await?;
             Ok(devdock_docker::ports::port_map(&d).await?.into_iter().map(Into::into).collect())
         }).await
     }
@@ -394,7 +420,7 @@ impl DevDockEngine {
     /// Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
     pub async fn disk_usage(&self, cancel: Option<Arc<CancelToken>>) -> Result<DiskReportInfo, FfiError> {
         cancellable(cancel, async {
-            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let d = devdock_docker::connect(&eng::socket()?).await?;
             Ok(devdock_docker::disk::disk_report(&d).await?.into())
         }).await
     }
@@ -404,7 +430,7 @@ impl DevDockEngine {
                                  cancel: Option<Arc<CancelToken>>) -> Result<CleanupPreviewInfo, FfiError> {
         use devdock_docker::cleanup::{Options, Scope};
         cancellable(cancel, async move {
-            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let d = devdock_docker::connect(&eng::socket()?).await?;
             let scope = project.map_or(Scope::Runtime, Scope::Project);
             Ok(devdock_docker::cleanup::preview(&d, &scope, Options { images, volumes, build_cache }).await?.into())
         }).await
@@ -431,7 +457,7 @@ impl DevDockEngine {
         let approvals = self.approvals.clone();
         let sc = scope.clone();
         let r = runtime().spawn(async move {
-            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let d = devdock_docker::connect(&eng::socket()?).await?;
             let fresh = devdock_docker::cleanup::preview(&d, &sc, opt).await?;
             executor::run(&d, &store, &approvals, &fresh, &plan_id, &token, &typed_volume_names).await
                 .map_err(|e| FfiError::Docker { message: e.to_string() })
@@ -468,7 +494,7 @@ impl DevDockEngine {
     /// One-shot snapshot.
     pub async fn list_projects(&self, cancel: Option<Arc<CancelToken>>) -> Result<Vec<ProjectInfo>, FfiError> {
         cancellable(cancel, async {
-            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let d = devdock_docker::connect(&eng::socket()?).await?;
             Ok(eng::list_projects(&d).await?.into_iter().map(Into::into).collect())
         }).await
     }
@@ -514,7 +540,7 @@ impl DevDockEngine {
     }
 
     /// Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
-    pub fn follow_logs(&self, container_id: String, tail: u32, listener: Arc<dyn LogListener>) -> Result<Arc<Subscription>, FfiError> {
+    pub fn follow_logs(&self, container_id: String, tail: u32, resume_ts: Option<String>, resume_count: u32, listener: Arc<dyn LogListener>) -> Result<Arc<Subscription>, FfiError> {
         guard(|| {
             let t = runtime().spawn(async move {
                 let d = match eng::socket() {
@@ -522,7 +548,10 @@ impl DevDockEngine {
                     Err(e) => return listener.on_end(Some(e.to_string())),
                 };
                 let l2 = listener.clone();
-                let r = eng::follow_log_batches(&d, &container_id, tail, 1000, Duration::from_millis(50), |b| l2.on_lines(b)).await;
+                let resume = resume_ts.map(|ts| eng::LogPosition { ts, same_ts: resume_count });
+                let r = eng::follow_log_from(&d, &container_id, tail, resume, 1000, Duration::from_millis(50), |b, p| {
+                    l2.on_lines(b); l2.on_position(p.ts.clone(), p.same_ts);
+                }).await;
                 if let Err(e) = r { return listener.on_end(Some(e.to_string())) }
                 listener.on_end(None)
             });

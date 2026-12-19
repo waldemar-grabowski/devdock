@@ -28,7 +28,7 @@ async fn colima_restart_reconnects_and_resyncs() {
     let t = Instant::now();
     assert!(Command::new("colima").arg("stop").status().unwrap().success());
     let mut downs = 0;
-    loop { match next(&mut rx).await { Ev::Conn(Connection::Disconnected { reason, retry_in_ms }) => { downs += 1; println!("{:?} disconnected: {reason} (retry {retry_in_ms} ms)", t.elapsed()); break } e => println!("{e:?}") } }
+    loop { match next(&mut rx).await { Ev::Conn(Connection::Disconnected { reason, retry_in_ms, .. }) => { downs += 1; println!("{:?} disconnected: {reason} (retry {retry_in_ms} ms)", t.elapsed()); break } e => println!("{e:?}") } }
     let t2 = Instant::now();
     assert!(Command::new("colima").arg("start").status().unwrap().success());
     println!("colima start took {:?}", t2.elapsed());

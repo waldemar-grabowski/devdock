@@ -108,12 +108,13 @@ struct ProjectsView: View {
         Section("Projects") {
           ForEach(store.projects, id: \.name) { p in
             ProjectRow(project: p, busy: store.busy.contains(p.name)).tag(p.name)
+              .help(p.broken ?? "")
           }
         }
         if !store.idleRecents.isEmpty {
           Section("Recent") {
             ForEach(store.idleRecents) { r in
-              RecentRow(recent: r, busy: store.busy.contains(r.name))
+              RecentRow(recent: r, busy: store.busy.contains(r.name), issue: store.recentIssue(r))
                 .tag(Self.recentTag(r))
                 .contextMenu {
                   Button("Up") { up(r.path) }
@@ -130,8 +131,11 @@ struct ProjectsView: View {
       .safeAreaInset(edge: .bottom) {
         VStack(alignment: .leading, spacing: 4) {
           if store.isStale, let t = store.lastSyncedAt {
-            Label("Showing state from \(t.formatted(date: .omitted, time: .shortened)). Not connected.", systemImage: "clock.badge.exclamationmark")
+            Label("Runtime disconnected. Showing state from \(t.formatted(date: .omitted, time: .shortened)); it may be out of date.", systemImage: "clock.badge.exclamationmark")
               .font(.caption).foregroundStyle(.orange)
+          }
+          if let issue = store.composeIssue {
+            Label(issue, systemImage: "puzzlepiece.extension").font(.caption).foregroundStyle(.orange)
           }
           HStack {
             ConnectionBadge(state: store.connection)
@@ -141,7 +145,9 @@ struct ProjectsView: View {
         }.padding(8)
       }
       .overlay {
-        if store.projects.isEmpty, store.idleRecents.isEmpty, case .connected = store.connection {
+        if store.projects.isEmpty, case .disconnected(let reason, _, let kind) = store.connection, kind == .noRuntime || kind == .permissionDenied {
+          RuntimeOnboarding(kind: kind, reason: reason)
+        } else if store.projects.isEmpty, store.idleRecents.isEmpty, case .connected = store.connection {
           ContentUnavailableView("No compose projects", systemImage: "shippingbox",
                                  description: Text("Open a compose file or folder, or drop one here."))
         }
@@ -166,7 +172,8 @@ struct ProjectsView: View {
       }
       ToolbarItem {
         Button { importing = true } label: { Label("Open Compose File…", systemImage: "plus") }
-          .help("Open a compose file or a folder with one, and run docker compose up")
+          .help(store.composeIssue ?? "Open a compose file or a folder with one, and run docker compose up")
+          .disabled(store.composeIssue != nil)
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.folder, .yaml]) { result in
@@ -217,12 +224,14 @@ extension ProjectsView {
 struct RecentRow: View {
   let recent: RecentProject
   let busy: Bool
+  var issue: String? = nil
   var body: some View {
     HStack {
       Circle().strokeBorder(.secondary).frame(width: 8, height: 8)
       VStack(alignment: .leading) {
         Text(recent.name).font(.headline)
-        Text("not running").font(.caption).foregroundStyle(.secondary)
+        if let issue { Text("broken").font(.caption).foregroundStyle(.red).help(issue) }
+        else { Text("not running").font(.caption).foregroundStyle(.secondary) }
       }
       Spacer()
       if busy { ProgressView().controlSize(.small) }
@@ -267,6 +276,7 @@ struct ProjectRow: View {
       VStack(alignment: .leading) {
         Text(project.name).font(.headline)
         Text("\(project.running)/\(project.containers.count) running").font(.caption).foregroundStyle(.secondary)
+        if project.broken != nil { Text("broken: compose file missing").font(.caption).foregroundStyle(.red) }
       }
       Spacer()
       if busy { ProgressView().controlSize(.small) }
@@ -474,13 +484,47 @@ struct ConnectionBadge: View {
       case .connected(let socket, let api):
         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         Text("API \(api)").help(socket)
-      case .disconnected(let reason, let retry):
+      case .disconnected(let reason, let retry, let kind):
         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-        Text("Retry in \(retry / 1000 == 0 ? "<1" : String(retry / 1000)) s").help(reason)
+        Text("\(Self.title(kind)) · retry in \(retry / 1000 == 0 ? "<1" : String(retry / 1000)) s").help(reason)
       }
       Spacer()
     }
     .font(.caption)
+  }
+}
+
+extension ConnectionBadge {
+  static func title(_ k: FailureKindInfo) -> String {
+    switch k {
+    case .noRuntime: "No runtime"
+    case .permissionDenied: "Permission denied"
+    case .unreachable: "Runtime disconnected"
+    default: "Disconnected"
+    }
+  }
+}
+
+/// F1/F3: shown instead of the project list when there is no usable runtime.
+struct RuntimeOnboarding: View {
+  let kind: FailureKindInfo
+  let reason: String
+  var body: some View {
+    switch kind {
+    case .noRuntime:
+      ContentUnavailableView {
+        Label("No container runtime found", systemImage: "shippingbox")
+      } description: {
+        Text("DevDock needs Docker Desktop, OrbStack or Colima running on this Mac. Install one and start it; DevDock connects on its own. A custom socket works through DOCKER_HOST.")
+      } actions: {
+        Link("Get Docker Desktop", destination: URL(string: "https://www.docker.com/products/docker-desktop/")!)
+        Link("Get OrbStack", destination: URL(string: "https://orbstack.dev")!)
+      }
+    case .permissionDenied:
+      ContentUnavailableView("Can't open the Docker socket", systemImage: "lock.fill", description: Text(reason))
+    default:
+      EmptyView()
+    }
   }
 }
 
