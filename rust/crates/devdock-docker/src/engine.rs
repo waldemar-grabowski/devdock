@@ -251,6 +251,46 @@ pub fn follow_logs(d: &Docker, container: &str, tail: u32) -> impl Stream<Item =
     d.logs(container, Some(opts)).map(|r| r.map(|l| l.to_string()).map_err(EngineError::from))
 }
 
+/// Splits log chunks into lines. A chunk can hold several lines or end mid-line; `pending`
+/// carries the unfinished tail to the next chunk.
+pub fn split_lines(pending: &mut String, chunk: &str, out: &mut Vec<String>) {
+    pending.push_str(chunk);
+    while let Some(i) = pending.find('\n') {
+        let mut line: String = pending.drain(..=i).collect();
+        line.pop();
+        if line.ends_with('\r') { line.pop(); }
+        out.push(line);
+    }
+}
+
+/// Follows logs and hands them over in batches (DD-078): one callback per `max_lines` lines or
+/// per `max_delay`, whichever comes first, instead of one per line. Returns when the stream ends.
+pub async fn follow_log_batches(d: &Docker, container: &str, tail: u32, max_lines: usize, max_delay: Duration,
+                                mut emit: impl FnMut(Vec<String>)) -> Result<(), EngineError> {
+    let mut st = Box::pin(follow_logs(d, container, tail));
+    let (mut pending, mut batch) = (String::new(), Vec::with_capacity(max_lines));
+    let mut flush_at: Option<tokio::time::Instant> = None;
+    loop {
+        let item = match flush_at {
+            Some(at) => tokio::select! { i = st.next() => i, _ = tokio::time::sleep_until(at) => { emit(std::mem::take(&mut batch)); flush_at = None; continue } },
+            None => st.next().await,
+        };
+        match item {
+            Some(Ok(chunk)) => {
+                split_lines(&mut pending, &chunk, &mut batch);
+                if batch.len() >= max_lines { emit(std::mem::take(&mut batch)); flush_at = None; }
+                else if !batch.is_empty() && flush_at.is_none() { flush_at = Some(tokio::time::Instant::now() + max_delay); }
+            }
+            Some(Err(e)) => { if !batch.is_empty() { emit(batch); } return Err(e); }
+            None => {
+                if !pending.is_empty() { batch.push(std::mem::take(&mut pending)); }
+                if !batch.is_empty() { emit(batch); }
+                return Ok(());
+            }
+        }
+    }
+}
+
 pub fn socket() -> Result<PathBuf, EngineError> { discover_socket().ok_or(EngineError::NoSocket) }
 
 pub fn backoff(attempt: u32) -> Duration { Duration::from_millis((500u64 << attempt.min(4)).min(8_000)) }
@@ -337,5 +377,20 @@ async fn watch_once(sink: &impl WatchSink, opts: &WatchOptions, rec: &mut crate:
             .map_err(|_| EngineError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "listing containers timed out")))??;
         publish(rec, src, list);
         if src != Source::Events { drift.reset(); }
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::split_lines;
+    #[test]
+    fn splits_across_chunks() {
+        let (mut p, mut out) = (String::new(), vec![]);
+        split_lines(&mut p, "a\nb", &mut out);
+        split_lines(&mut p, "c\r\nd\n\n", &mut out);
+        assert_eq!(out, vec!["a", "bc", "d", ""]);
+        assert!(p.is_empty());
+        split_lines(&mut p, "tail", &mut out);
+        assert_eq!(p, "tail");
     }
 }

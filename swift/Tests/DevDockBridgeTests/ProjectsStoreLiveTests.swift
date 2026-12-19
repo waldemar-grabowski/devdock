@@ -240,4 +240,37 @@ import DevDockBridge
     print("STORE: resync after nudge in \(d)")
     #expect(store.lastSyncedAt! > t && store.driftCount == 0)
   }
+
+  /// DD-078 soak through the bridge: spikes/logs-compose prints 1...100000.
+  @Test func logSoak100k() async throws {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../spikes/logs-compose").standardized.path
+    let engine = DevDockEngine()
+    let store = ProjectsStore(engine: engine, defaults: try #require(UserDefaults(suiteName: "devdock-logs-\(UUID())")))
+    #expect(await store.up(path: dir))
+    store.startWatching()
+    defer { store.stopWatching() }
+    _ = try await waitFor("logs project") { store.projects.contains { $0.name == "devdock-logs-test" } }
+    let id = try #require(store.projects.first { $0.name == "devdock-logs-test" }?.containers.first?.id)
+    try await Task.sleep(for: .seconds(2))
+
+    let all = LogTail()
+    let t = try await waitFor("100k lines", timeout: .seconds(30)) { () -> Bool in
+      if all.containerId == nil { all.follow(containerId: id, engine: engine, tail: 200_000) }
+      return all.lines.count >= 100_000
+    }
+    print("STORE: 100k lines in \(t), dropped \(all.droppedLines)")
+    #expect(all.lines.count == 100_000 && all.lines.first == "1" && all.lines.last == "100000" && all.droppedLines == 0)
+    all.search = "9999"
+    #expect(all.visibleLines.count == 19)  // numbers in 1...100000 containing "9999"
+    all.stop()
+
+    let small = LogTail(limit: 10_000)
+    small.follow(containerId: id, engine: engine, tail: 200_000)
+    _ = try await waitFor("last line", timeout: .seconds(30)) { small.lines.last == "100000" }
+    #expect(small.lines.count <= 11_000 && small.lines.count >= 10_000)
+    #expect(small.trimmedLines + small.lines.count == 100_000)
+    small.stop()
+    await store.down(project: "devdock-logs-test")
+  }
 }

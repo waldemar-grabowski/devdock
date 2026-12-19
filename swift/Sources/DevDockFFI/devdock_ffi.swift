@@ -1663,7 +1663,10 @@ public func FfiConverterTypeEventListener_lift(_ handle: UInt64) throws -> Event
 
 public protocol LogListener: AnyObject, Sendable {
     
-    func onLine(line: String) 
+    /**
+     * A batch of lines, in order (at most 1000, at least every 50 ms while lines arrive).
+     */
+    func onLines(lines: [String]) 
     
     /**
      * Called once when the stream ends; `error` is None on a clean end.
@@ -1724,11 +1727,14 @@ open class LogListenerImpl: LogListener, @unchecked Sendable {
     
 
     
-open func onLine(line: String)  {try! rustCall() {
+    /**
+     * A batch of lines, in order (at most 1000, at least every 50 ms while lines arrive).
+     */
+open func onLines(lines: [String])  {try! rustCall() {
         uniffiCallStatus in
-    uniffi_devdock_ffi_fn_method_loglistener_on_line(
+    uniffi_devdock_ffi_fn_method_loglistener_on_lines(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(line),uniffiCallStatus
+        FfiConverterSequenceString.lower(lines),uniffiCallStatus
     )
 }
 }
@@ -1773,21 +1779,21 @@ fileprivate struct UniffiCallbackInterfaceLogListener {
                 fatalError("Uniffi callback interface LogListener: handle missing in uniffiClone")
             }
         },
-        onLine: { (
+        onLines: { (
             uniffiHandle: UInt64,
-            line: RustBuffer,
+            lines: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            nonisolated(unsafe) let line = line
+            nonisolated(unsafe) let lines = lines
 
             let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeLogListener.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.onLine(
-                     line: try FfiConverterString.lift(line)
+                return uniffiObj.onLines(
+                     lines: try FfiConverterSequenceString.lift(lines)
                 )
             }
 
@@ -4729,7 +4735,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_eventlistener_on_event() != 13648) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_devdock_ffi_checksum_method_loglistener_on_line() != 36149) {
+    if (uniffi_devdock_ffi_checksum_method_loglistener_on_lines() != 43564) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_loglistener_on_end() != 25237) {

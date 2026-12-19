@@ -312,7 +312,8 @@ impl devdock_docker::stats::StatsSink for StatsSinkImpl {
 
 #[uniffi::export(with_foreign)]
 pub trait LogListener: Send + Sync {
-    fn on_line(&self, line: String);
+    /// A batch of lines, in order (at most 1000, at least every 50 ms while lines arrive).
+    fn on_lines(&self, lines: Vec<String>);
     /// Called once when the stream ends; `error` is None on a clean end.
     fn on_end(&self, error: Option<String>);
 }
@@ -520,10 +521,9 @@ impl DevDockEngine {
                     Ok(s) => match devdock_docker::connect(&s).await { Ok(d) => d, Err(e) => return listener.on_end(Some(e.to_string())) },
                     Err(e) => return listener.on_end(Some(e.to_string())),
                 };
-                let mut st = Box::pin(eng::follow_logs(&d, &container_id, tail));
-                while let Some(l) = st.next().await {
-                    match l { Ok(l) => listener.on_line(l), Err(e) => return listener.on_end(Some(e.to_string())) }
-                }
+                let l2 = listener.clone();
+                let r = eng::follow_log_batches(&d, &container_id, tail, 1000, Duration::from_millis(50), |b| l2.on_lines(b)).await;
+                if let Err(e) = r { return listener.on_end(Some(e.to_string())) }
                 listener.on_end(None)
             });
             Arc::new(Subscription { handle: t.abort_handle() })
