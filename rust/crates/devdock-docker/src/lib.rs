@@ -2,18 +2,7 @@
 use bollard::{Docker, query_parameters::ListContainersOptionsBuilder};
 use std::{collections::HashMap, path::PathBuf};
 
-/// Candidate sockets: DOCKER_HOST, Docker Desktop, OrbStack, Colima, default.
-pub fn candidate_sockets() -> Vec<PathBuf> {
-    let mut v = vec![];
-    if let Ok(h) = std::env::var("DOCKER_HOST") { if let Some(p) = h.strip_prefix("unix://") { v.push(p.into()); } }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        v.push(home.join(".docker/run/docker.sock"));
-        v.push(home.join(".orbstack/run/docker.sock"));
-        v.push(home.join(".colima/default/docker.sock"));
-    }
-    v.push("/var/run/docker.sock".into());
-    v
-}
+pub use platform::candidate_sockets;
 
 pub fn discover_socket() -> Option<PathBuf> { candidate_sockets().into_iter().find(|p| p.exists()) }
 
@@ -62,6 +51,7 @@ pub fn compose(bin: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> s
 }
 
 pub mod runner;
+pub mod platform;
 pub mod engine;
 pub mod stats;
 pub mod ports;
