@@ -7,13 +7,14 @@ Copied here 2026-12-19 so it is available on the Mac. Order is the build order.
 
 ## M3 remainder (ports, disk, safe cleanup)
 1. ~~DD-043 Disk usage per project~~ (docs/disk-usage.md)
-2. DD-044 Cleanup planner: an OperationPreview listing exact objects and bytes; preview only, zero side effects (test asserts no mutating runtime call).
+
+2. ~~DD-044~~ (docs/cleanup-planner.md) Cleanup planner: an OperationPreview listing exact objects and bytes; preview only, zero side effects (test asserts no mutating runtime call).
 3. DD-045 Cleanup executor: runs only an approved plan with a confirmation token; volume deletion requires the typed volume name; partial failure recorded; audit entries. Needs DD-015.
 4. DD-046 Cleanup UI: preview, confirm, result.
 
 ## Foundations (check the repo first)
-5. DD-014 devdock-store: rusqlite (bundled, WAL, spawn_blocking), embedded migrations, VACUUM INTO backup before each migration (keep 3), fixture-DB migration tests.
-6. DD-015 Audit log in the store with a query API and an ordering property test.
+5. ~~DD-014~~ (docs/store-audit.md) devdock-store: rusqlite (bundled, WAL, spawn_blocking), embedded migrations, VACUUM INTO backup before each migration (keep 3), fixture-DB migration tests.
+6. ~~DD-015~~ (docs/store-audit.md) Audit log in the store with a query API and an ordering property test.
 7. DD-016 Project detector: compose files incl. include, profiles, multi-file, via compose config.
 8. DD-017 Git status per project (`git --porcelain`, P1). DD-018 package manifest detection, read-only (P1).
 9. DD-080 State reconciliation: one state machine over compose, runtime and events; drift detection, resync after reconnect or sleep/wake; stale state visibly marked.
