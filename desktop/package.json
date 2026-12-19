@@ -1,0 +1,23 @@
+{
+  "name": "devdock-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tauri-apps/cli": "^2.13.0",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4",
+    "typescript": "^5.9",
+    "vite": "^8.4.4"
+  }
+}

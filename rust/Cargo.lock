@@ -355,6 +355,7 @@ dependencies = [
  "devdock-docker",
  "devdock-store",
  "futures-util",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",

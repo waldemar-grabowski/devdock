@@ -135,20 +135,21 @@ impl DevDockEngine {
 
 // ---------------------------------------------------------------- M1 surface
 
-mod m1 {
+pub use m1::*;
+pub mod m1 {
 use super::*;
 use devdock_docker::engine::{self as eng, Connection, ProjectAction};
 
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ContainerInfo { pub id: String, pub name: String, pub service: String, pub state: String, pub status: String, pub ports: Vec<PortBindingInfo> }
 
 /// A published port: `host_port` on the Mac forwards to `container_port`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct PortBindingInfo { pub host_ip: String, pub host_port: u16, pub container_port: u16, pub protocol: String }
 
 /// A listening TCP port on the Mac, who holds it, and which compose service publishes it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct PortEntryInfo {
     pub port: u16,
     pub pid: Option<u32>,
@@ -171,10 +172,10 @@ impl From<devdock_docker::ports::PortEntry> for PortEntryInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub config_files: Vec<String>, pub broken: Option<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
 pub enum ConnectionState {
     Connecting,
     Connected { socket: String, api_version: String },
@@ -182,7 +183,7 @@ pub enum ConnectionState {
 }
 
 /// DD-036 failure kinds, so Swift can pick the right state (onboarding, banner, disabled feature).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
 pub enum FailureKindInfo { NoRuntime, PermissionDenied, Unreachable, ComposeUnavailable, ProjectBroken, Other }
 impl From<eng::FailureKind> for FailureKindInfo {
     fn from(k: eng::FailureKind) -> Self {
@@ -208,13 +209,13 @@ impl From<Connection> for ConnectionState {
     } }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ComposeFileInfo {
     pub path: String, pub name: String, pub services: Vec<String>,
     /// Main file, then the override if any.
     pub files: Vec<String>, pub includes: Vec<String>, pub profiles: Vec<String>, pub service_details: Vec<ServiceInfo>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ServiceInfo { pub name: String, pub profiles: Vec<String>, pub image: Option<String>, pub builds: bool }
 
 impl From<eng::ComposeFile> for ComposeFileInfo {
@@ -224,17 +225,17 @@ impl From<eng::ComposeFile> for ComposeFileInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ImageUseInfo { pub id: String, pub tag: String, pub bytes: u64, pub shared: bool }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct VolumeUseInfo { pub name: String, pub bytes: Option<u64>, pub in_use: bool }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ProjectDiskInfo {
     pub project: String, pub containers_bytes: u64, pub images: Vec<ImageUseInfo>, pub images_exclusive_bytes: u64,
     pub volumes: Vec<VolumeUseInfo>, pub volumes_bytes: u64, pub total_bytes: u64,
 }
 /// Disk usage grouped by compose project, plus runtime totals. Build cache is runtime-wide.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct DiskReportInfo {
     pub projects: Vec<ProjectDiskInfo>, pub images_total_bytes: u64, pub volumes_total_bytes: u64,
     pub containers_total_bytes: u64, pub build_cache_bytes: u64, pub build_cache_reclaimable_bytes: u64,
@@ -256,12 +257,12 @@ impl From<devdock_docker::disk::DiskReport> for DiskReportInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
 pub enum CleanupItemKind { Container, Image, Volume, BuildCache }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct CleanupItemInfo { pub kind: CleanupItemKind, pub id: String, pub name: String, pub bytes: u64, pub project: Option<String>, pub reason: String }
 /// What a cleanup would remove. Nothing has been removed.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct CleanupPreviewInfo { pub plan_id: String, pub project: Option<String>, pub items: Vec<CleanupItemInfo>, pub total_bytes: u64, pub kept: Vec<String> }
 impl From<devdock_docker::cleanup::OperationPreview> for CleanupPreviewInfo {
     fn from(p: devdock_docker::cleanup::OperationPreview) -> Self {
@@ -277,20 +278,20 @@ impl From<devdock_docker::cleanup::OperationPreview> for CleanupPreviewInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct CleanupItemResult { pub item: CleanupItemInfo, pub error: Option<String> }
 /// Result of `execute_cleanup`. `refused` set means nothing was removed.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct CleanupReportInfo { pub outcome: String, pub results: Vec<CleanupItemResult>, pub freed_bytes: u64, pub refused: Option<String> }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct AuditEntryInfo { pub id: i64, pub ts_ms: i64, pub actor: String, pub action: String, pub target: String, pub outcome: String, pub detail_json: String }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct GitStatusInfo { pub branch: Option<String>, pub upstream: Option<String>, pub ahead: u32, pub behind: u32, pub changed: u32, pub untracked: u32, pub conflicts: u32 }
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct ManifestInfo { pub file: String, pub kind: String }
 /// Git status (None if not a repository) and package manifests of a project folder.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct WorkspaceInfo { pub git: Option<GitStatusInfo>, pub manifests: Vec<ManifestInfo> }
 
 #[uniffi::export(with_foreign)]
@@ -303,7 +304,7 @@ pub trait ProjectsListener: Send + Sync {
 }
 
 /// CPU and memory of one running container.
-#[derive(uniffi::Record, Clone)]
+#[derive(uniffi::Record, Clone, serde::Serialize)]
 pub struct ContainerUsage {
     pub id: String,
     /// Percent of one CPU (200 = two cores), like `docker stats`.

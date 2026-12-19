@@ -1,0 +1,82 @@
+/* DD-085 design tokens, shared by both themes. Dark first; light has equal care.
+   The system picks the theme unless Settings overrides it (data-theme on <html>). */
+:root {
+  color-scheme: light dark;
+  --radius: 12px;
+  --gap: 14px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Inter", "Cantarell", "Ubuntu", sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace;
+
+  --canvas: #f2f1f7;  --panel: #ffffff;  --panel-raised: #f6f5fb;  --hairline: #e4e2ee;
+  --sidebar: #ebe9f3;
+  --ink: #1b1830;  --ink-soft: #6b6784;  --ink-faint: #9e9ab4;
+  --accent: #6d4ae8;  --accent-wash: #ede8fd;
+  --running: #15a05b; --running-wash: #ddf5e8;
+  --partial: #c47d0e; --partial-wash: #fcefd6;
+  --danger: #d3364a;  --danger-wash: #fde3e6;
+  --idle: #a8a4bc;    --idle-wash: #eeedf4;
+  --info: #3b7ddd;
+  --log-well: #1a1726;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --canvas: #14121c;  --panel: #1d1a29;  --panel-raised: #26223a;  --hairline: #2e2a42;
+    --sidebar: #17151f;
+    --ink: #eceaf5;  --ink-soft: #9c97b5;  --ink-faint: #6c6787;
+    --accent: #9b7bff;  --accent-wash: #2c2548;
+    --running: #3dd68c; --running-wash: #163a2b;
+    --partial: #f2b14a; --partial-wash: #3d2f16;
+    --danger: #ff6b78;  --danger-wash: #41202a;
+    --idle: #6c6787;    --idle-wash: #262337;
+    --info: #74a8ff;
+    --log-well: #100e17;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #14121c;  --panel: #1d1a29;  --panel-raised: #26223a;  --hairline: #2e2a42;
+  --sidebar: #17151f;
+  --ink: #eceaf5;  --ink-soft: #9c97b5;  --ink-faint: #6c6787;
+  --accent: #9b7bff;  --accent-wash: #2c2548;
+  --running: #3dd68c; --running-wash: #163a2b;
+  --partial: #f2b14a; --partial-wash: #3d2f16;
+  --danger: #ff6b78;  --danger-wash: #41202a;
+  --idle: #6c6787;    --idle-wash: #262337;
+  --info: #74a8ff;
+  --log-well: #100e17;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+/* On macOS the window is transparent and the sidebar shows the system's vibrancy material. */
+:root[data-platform="mac"] { --sidebar: transparent; }
+
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; }
+body {
+  font: 13px/1.35 var(--font);
+  color: var(--ink);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  /* Native apps don't select their chrome; text that is content opts back in. */
+  user-select: none; -webkit-user-select: none;
+  cursor: default;
+  overflow: hidden;
+}
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+button { font: inherit; color: inherit; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px; border-radius: 7px;
+  font-size: 12px; font-weight: 500;
+  background: var(--panel); border: 1px solid var(--hairline); color: var(--ink);
+}
+.btn:hover:not(:disabled) { background: var(--panel-raised); }
+.btn:active:not(:disabled) { opacity: .85; }
+.btn:disabled { opacity: .4; }
+.btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.btn.danger { color: var(--danger); }
+.btn svg { width: 12px; height: 12px; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
