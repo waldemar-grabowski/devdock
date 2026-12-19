@@ -270,6 +270,7 @@ struct ProjectDetail: View {
   @Binding var container: String?
   let logs: LogTail
   @State private var confirmDown = false
+  @State private var cleaning = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -286,6 +287,10 @@ struct ProjectDetail: View {
           .disabled(busy || project.running == 0)
         Button("Restart") { Task { await store.perform(.restart, on: project.name) } }
           .disabled(busy)
+        Button("Clean Up…") { cleaning = true }
+          .disabled(busy)
+          .help("Remove this project's stopped containers and what only they use, after a preview")
+          .sheet(isPresented: $cleaning) { CleanupView(model: CleanupModel(project: project.name, engine: store.engine)) }
         Button("Down…") { confirmDown = true }
           .disabled(busy)
           .confirmationDialog("Run docker compose down for \(project.name)?", isPresented: $confirmDown) {
