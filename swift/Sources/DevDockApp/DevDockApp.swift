@@ -410,27 +410,58 @@ struct ContainerActions: View {
 }
 
 struct LogView: View {
-  let logs: LogTail
+  @Bindable var logs: LogTail
   let hasSelection: Bool
+  @State private var follow = true
+
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          if !hasSelection { Text("Select a container to follow its logs.").foregroundStyle(.secondary) }
-          ForEach(Array(logs.lines.enumerated()), id: \.offset) { i, l in
-            Text(l).font(.system(.caption, design: .monospaced)).textSelection(.enabled).id(i)
+    let visible = logs.visibleLines
+    VStack(alignment: .leading, spacing: 4) {
+      if hasSelection {
+        HStack(spacing: 8) {
+          TextField("Search logs", text: $logs.search).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+          Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).help("Keep scrolling to the newest line")
+          Button("Copy") { copy(visible) }
+            .help(logs.search.isEmpty ? "Copy all lines" : "Copy matching lines")
+          Spacer()
+          Text(logs.search.isEmpty ? "\(logs.lines.count) lines" : "\(visible.count) of \(logs.lines.count)")
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          if logs.droppedLines > 0 {
+            Label("\(logs.droppedLines) dropped", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+              .help("The container logged faster than the window could show; these lines were skipped")
           }
-          if case .some(let err) = logs.ended {
-            Text(err.map { "log stream error: \($0)" } ?? "log stream ended").font(.caption).foregroundStyle(.secondary).id("end")
+          if logs.trimmedLines > 0 {
+            Text("oldest \(logs.trimmedLines) trimmed").font(.caption).foregroundStyle(.secondary)
+              .help("Only the newest \(logs.limit) lines are kept")
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .controlSize(.small)
       }
-      .onChange(of: logs.lines.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
-      .onChange(of: logs.ended == nil) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            if !hasSelection { Text("Select a container to follow its logs.").foregroundStyle(.secondary) }
+            ForEach(visible.indices, id: \.self) { i in
+              Text(visible[i]).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
+            if case .some(let err) = logs.ended {
+              Text(err.map { "log stream error: \($0)" } ?? "log stream ended").font(.caption).foregroundStyle(.secondary).id("end")
+            }
+            Color.clear.frame(height: 1).id("bottom")
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: logs.lines.count) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
+        .onChange(of: follow) { _, f in if f { proxy.scrollTo("bottom", anchor: .bottom) } }
+      }
+      .padding(6)
+      .background(.background.secondary, in: .rect(cornerRadius: 6))
     }
-    .padding(6)
-    .background(.background.secondary, in: .rect(cornerRadius: 6))
+  }
+
+  func copy(_ ls: [String]) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(logs.text(of: ls), forType: .string)
   }
 }
 

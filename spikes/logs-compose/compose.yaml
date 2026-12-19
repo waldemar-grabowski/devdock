@@ -1,0 +1,7 @@
+# Test-only project for the log soak tests: prints 1..100000 at once, then idles.
+name: devdock-logs-test
+services:
+  burst:
+    image: busybox:1.36
+    command: ["sh", "-c", "seq 1 100000; sleep 3600"]
+    init: true

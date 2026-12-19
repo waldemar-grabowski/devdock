@@ -379,39 +379,64 @@ final class StatsStreamListener: StatsListener {
   func onStats(usage: [ContainerUsage]) { continuation.yield(usage) }
 }
 
-/// Follows one container's logs; keeps the last `limit` lines.
+/// Follows one container's logs; keeps the last `limit` lines (100k by default).
+/// Rust sends batches (DD-078); if the main actor falls behind, whole batches are dropped and
+/// counted in `droppedLines` instead of silently lost.
 @MainActor @Observable
 public final class LogTail {
   public private(set) var lines: [String] = []
   public private(set) var ended: String??  // nil = running, .some(nil) = clean end, .some(msg) = error
   public let limit: Int
+  /// Lines lost because the UI could not keep up (shown to the user).
+  public private(set) var droppedLines = 0
+  /// Lines that fell off the front because of `limit`.
+  public private(set) var trimmedLines = 0
+  /// Case-insensitive filter; empty shows everything.
+  public var search = ""
   private var subscription: Subscription?
   private var pump: Task<Void, Never>?
 
-  public init(limit: Int = 2000) { self.limit = limit }
+  public init(limit: Int = 100_000) { self.limit = limit }
 
   public private(set) var containerId: String?
+
+  /// Lines matching `search` (all lines when it is empty).
+  public var visibleLines: [String] {
+    search.isEmpty ? lines : lines.filter { $0.localizedCaseInsensitiveContains(search) }
+  }
+
+  public func text(of ls: [String]) -> String { ls.joined(separator: "\n") }
 
   /// Starts following `containerId`. With `keepLines` (resuming the same container after its
   /// stream ended, e.g. on restart) old lines stay and only new ones are fetched (tail 0).
   public func follow(containerId: String, engine: DevDockEngine, tail: UInt32 = 200, keepLines: Bool = false) {
     stop()
-    if !keepLines { lines = [] }
+    if !keepLines { lines = []; droppedLines = 0; trimmedLines = 0 }
     ended = nil
     self.containerId = containerId
-    let (stream, cont) = AsyncStream<LogEvent>.makeStream(bufferingPolicy: .bufferingNewest(4096))
-    do { subscription = try engine.followLogs(containerId: containerId, tail: tail, listener: LogStreamListener(cont)) }
+    let (stream, cont) = AsyncStream<LogEvent>.makeStream(bufferingPolicy: .unbounded)
+    let listener = LogStreamListener(cont)
+    do { subscription = try engine.followLogs(containerId: containerId, tail: tail, listener: listener) }
     catch { ended = .some("\(error)"); return }
     pump = Task { [weak self] in
       for await e in stream {
         guard let self else { return }
+        var consumed = 0
         switch e {
-        case .line(let l):
-          self.lines.append(l.hasSuffix("\n") ? String(l.dropLast()) : l)
-          if self.lines.count > self.limit { self.lines.removeFirst(self.lines.count - self.limit) }
+        case .lines(let ls): self.append(ls); consumed = ls.count
         case .end(let err): self.ended = .some(err)
         }
+        self.droppedLines += listener.consumed(consumed)
       }
+    }
+  }
+
+  /// Appends, trimming in chunks (10% slack) so a full buffer does not shift 100k items per batch.
+  func append(_ ls: [String]) {
+    lines.append(contentsOf: ls)
+    if lines.count > limit + limit / 10 {
+      let n = lines.count - limit
+      lines.removeFirst(n); trimmedLines += n
     }
   }
 
@@ -421,14 +446,32 @@ public final class LogTail {
   }
 
   /// Stops and forgets everything (the container is gone or deselected).
-  public func clear() { stop(); lines = []; ended = nil; containerId = nil }
+  public func clear() { stop(); lines = []; ended = nil; containerId = nil; droppedLines = 0; trimmedLines = 0 }
 }
 
-enum LogEvent: Sendable { case line(String), end(String?) }
+enum LogEvent: Sendable { case lines([String]), end(String?) }
 
-final class LogStreamListener: LogListener {
+/// Backpressure: at most `maxQueuedLines` lines wait for the main actor; beyond that a batch is
+/// dropped and counted, so memory stays bounded however fast a container logs.
+final class LogStreamListener: LogListener, @unchecked Sendable {
   let continuation: AsyncStream<LogEvent>.Continuation
+  static let maxQueuedLines = 200_000
+  private let lock = NSLock()
+  private var queued = 0
+  private var dropped = 0
   init(_ c: AsyncStream<LogEvent>.Continuation) { continuation = c }
-  func onLine(line: String) { continuation.yield(.line(line)) }
+  func onLines(lines: [String]) {
+    lock.lock()
+    if queued + lines.count > Self.maxQueuedLines { dropped += lines.count; lock.unlock(); return }
+    queued += lines.count
+    lock.unlock()
+    continuation.yield(.lines(lines))
+  }
   func onEnd(error: String?) { continuation.yield(.end(error)); continuation.finish() }
+  /// Called by the consumer after each event with the lines it handled; returns new drops.
+  func consumed(_ n: Int) -> Int {
+    lock.lock(); defer { lock.unlock() }
+    queued = max(0, queued - n)
+    let d = dropped; dropped = 0; return d
+  }
 }

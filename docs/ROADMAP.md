@@ -19,7 +19,7 @@ Copied here 2026-12-19 so it is available on the Mac. Order is the build order.
 8. ~~DD-017, DD-018~~ (docs/workspace.md) DD-017 Git status per project (`git --porcelain`, P1). DD-018 package manifest detection, read-only (P1).
 9. ~~DD-080~~ (docs/reconciliation.md) DD-080 State reconciliation: one state machine over compose, runtime and events; drift detection, resync after reconnect or sleep/wake; stale state visibly marked.
 10. DD-036 Failure handling F1–F6, each tested with a user-readable message through the bridge.
-11. DD-035 Log viewer: follow, search, copy, 100k-line buffer. DD-078 FFI stream hardening: backpressure, 100k-line soak.
+11. ~~DD-035, DD-078~~ (docs/log-viewer.md) DD-035 Log viewer: follow, search, copy, 100k-line buffer. DD-078 FFI stream hardening: backpressure, 100k-line soak.
 
 ## M4 hardening, packaging, docs
 12. DD-050 Security test suite: banned-API gate (no `sh -c`, clippy disallowed-methods, Swift grep gate), injection, traversal, no-auto-run, FFI boundary.
