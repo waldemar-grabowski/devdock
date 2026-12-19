@@ -691,6 +691,7 @@ dependencies = [
 name = "devdock-desktop"
 version = "0.0.0"
 dependencies = [
+ "devdock-docker",
  "devdock-ffi",
  "serde",
  "serde_json",
