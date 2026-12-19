@@ -53,3 +53,4 @@ pub mod ports;
 pub mod disk;
 pub mod cleanup;
 pub mod executor;
+pub mod detect;

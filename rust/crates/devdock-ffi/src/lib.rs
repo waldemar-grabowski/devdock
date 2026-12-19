@@ -163,7 +163,7 @@ impl From<devdock_docker::ports::PortEntry> for PortEntryInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
+pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub config_files: Vec<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ConnectionState {
@@ -175,7 +175,7 @@ pub enum ConnectionState {
 impl From<eng::Project> for ProjectInfo {
     fn from(p: eng::Project) -> Self {
         let running = p.running() as u32;
-        ProjectInfo { name: p.name, working_dir: p.working_dir, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
+        ProjectInfo { name: p.name, working_dir: p.working_dir, config_files: p.config_files, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
             id: c.id, name: c.name, service: c.service, state: c.state, status: c.status,
             ports: c.ports.into_iter().map(|b| PortBindingInfo { host_ip: b.host_ip, host_port: b.host_port, container_port: b.container_port, protocol: b.protocol }).collect() }).collect() }
     }
@@ -189,10 +189,19 @@ impl From<Connection> for ConnectionState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ComposeFileInfo { pub path: String, pub name: String, pub services: Vec<String> }
+pub struct ComposeFileInfo {
+    pub path: String, pub name: String, pub services: Vec<String>,
+    /// Main file, then the override if any.
+    pub files: Vec<String>, pub includes: Vec<String>, pub profiles: Vec<String>, pub service_details: Vec<ServiceInfo>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ServiceInfo { pub name: String, pub profiles: Vec<String>, pub image: Option<String>, pub builds: bool }
 
 impl From<eng::ComposeFile> for ComposeFileInfo {
-    fn from(c: eng::ComposeFile) -> Self { ComposeFileInfo { path: c.path, name: c.name, services: c.services } }
+    fn from(c: eng::ComposeFile) -> Self {
+        ComposeFileInfo { path: c.path, name: c.name, services: c.services, files: c.files, includes: c.includes, profiles: c.profiles,
+            service_details: c.service_details.into_iter().map(|s| ServiceInfo { name: s.name, profiles: s.profiles, image: s.image, builds: s.builds }).collect() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

@@ -278,6 +278,11 @@ struct ProjectDetail: View {
         VStack(alignment: .leading) {
           Text(project.name).font(.title2.bold())
           if let wd = project.workingDir { Text(wd).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+          if !project.configFiles.isEmpty {
+            Text(project.configFiles.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: " + "))
+              .font(.caption).foregroundStyle(.secondary)
+              .help(project.configFiles.joined(separator: "\n"))
+          }
         }
         Spacer()
         let busy = store.busy.contains(project.name)
