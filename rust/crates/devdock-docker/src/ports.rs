@@ -91,8 +91,8 @@ pub fn parse_lsof(out: &str) -> Vec<Listener> {
 
 /// Lists listening TCP sockets with `/usr/sbin/lsof` (argv only, no shell).
 pub async fn host_listeners() -> Result<Vec<Listener>, EngineError> {
-    let out = tokio::process::Command::new("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"])
-        .env_clear().kill_on_drop(true).output().await.map_err(EngineError::Io)?;
+    let out = crate::runner::Cmd::new("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"])
+        .timeout(std::time::Duration::from_secs(10)).output().await.map_err(EngineError::Io)?;
     // lsof exits 1 when nothing matched; that's an empty list, not an error.
     Ok(parse_lsof(&String::from_utf8_lossy(&out.stdout)))
 }

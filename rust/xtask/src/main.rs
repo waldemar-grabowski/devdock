@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // security-allow: build tool run by developers, not part of the app
 //! `cargo xtask check-throwing`: rejects non-throwing `#[uniffi::export]` fns.
 //! `cargo xtask apple`: static lib, UniFFI Swift bindings, xcframework (macOS + Xcode).
 use std::{fs, process::{Command, exit}};

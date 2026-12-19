@@ -64,12 +64,14 @@ pub fn includes(files: &[PathBuf]) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
         let dir = f.parent().unwrap_or(Path::new("/"));
         for p in include_paths(&text) {
+            // only compose files are opened; anything else (../../etc/passwd) is listed, never read
+            let yaml = p.ends_with(".yaml") || p.ends_with(".yml");
             let abs = dir.join(&p);
             let abs = abs.canonicalize().unwrap_or(abs);
             if seen.contains(&abs) { continue; }
             seen.push(abs.clone());
             out.push(abs.to_string_lossy().into_owned());
-            queue.push(abs);
+            if yaml { queue.push(abs); }
         }
     }
     out

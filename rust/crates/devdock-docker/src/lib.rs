@@ -1,6 +1,6 @@
 //! M0 spike S3: socket discovery, ping, compose-label listing, compose CLI via argv.
 use bollard::{Docker, query_parameters::ListContainersOptionsBuilder};
-use std::{collections::HashMap, path::PathBuf, process::Command};
+use std::{collections::HashMap, path::PathBuf};
 
 /// Candidate sockets: DOCKER_HOST, Docker Desktop, OrbStack, Colima, default.
 pub fn candidate_sockets() -> Vec<PathBuf> {
@@ -56,12 +56,12 @@ pub fn resolve_docker_bin() -> Option<PathBuf> {
 
 /// Run `docker compose <args>` via argv (no shell, minimal env).
 pub fn compose(bin: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    Command::new(bin).arg("compose").args(args).current_dir(dir).env_clear()
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
-        // credential helpers (docker-credential-desktop) must be findable for pulls
-        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin").output()
+    // credential helpers (docker-credential-desktop) must be findable for pulls
+    runner::Cmd::new(bin).arg("compose").args(args).cwd(dir).home()
+        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin").output_blocking()
 }
 
+pub mod runner;
 pub mod engine;
 pub mod stats;
 pub mod ports;

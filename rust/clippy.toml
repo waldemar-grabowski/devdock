@@ -1,0 +1,6 @@
+# DD-050: processes start only through devdock_docker::runner::Cmd (argv, absolute path, empty env, no shells).
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "use devdock_docker::runner::Cmd" },
+  { path = "tokio::process::Command::new", reason = "use devdock_docker::runner::Cmd" },
+  { path = "libc::system", reason = "never run a shell" },
+]
