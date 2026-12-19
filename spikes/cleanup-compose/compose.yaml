@@ -1,0 +1,10 @@
+# Test-only project for the cleanup planner and executor. Safe to delete entirely.
+name: devdock-cleanup-test
+services:
+  app:
+    image: busybox:1.36
+    command: ["sh", "-c", "echo data > /data/x; sleep 3600"]
+    init: true
+    volumes: ["data:/data"]
+volumes:
+  data:

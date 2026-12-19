@@ -182,4 +182,38 @@ import DevDockBridge
     #expect(r.imagesTotalBytes > 0 && !store.isScanningDisk && store.lastError == nil)
     #expect(r.projects.allSatisfy { $0.totalBytes == $0.containersBytes + $0.imagesExclusiveBytes + $0.volumesBytes })
   }
+
+  /// spikes/cleanup-compose only: preview, refusal without typed volume, confirmed run, audit.
+  @Test func cleanupPreviewConfirmResult() async throws {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../spikes/cleanup-compose").standardized.path
+    let engine = DevDockEngine()
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("devdock-cleanup-\(UUID())")
+    try engine.setStorePath(path: tmp.appendingPathComponent("t.sqlite").path)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let store = ProjectsStore(engine: engine, defaults: try #require(UserDefaults(suiteName: "devdock-clean-\(UUID())")))
+    #expect(await store.up(path: dir))
+    await store.perform(.stop, on: "devdock-cleanup-test")
+
+    let m = CleanupModel(project: "devdock-cleanup-test", engine: engine)
+    m.volumes = true
+    m.loadPreview()
+    _ = try await waitFor("preview") { m.phase == .ready }
+    let p = try #require(m.preview)
+    print("STORE: cleanup preview \(p.items.map(\.name)) \(ProjectsStore.formatBytes(p.totalBytes))")
+    #expect(p.items.contains { $0.kind == .container } && m.volumeItems.count == 1)
+    #expect(!m.canConfirm)  // volume not typed
+    m.typed["devdock-cleanup-test_data"] = "devdock-cleanup-test_dat"
+    #expect(!m.canConfirm)
+    m.typed["devdock-cleanup-test_data"] = "devdock-cleanup-test_data"
+    #expect(m.canConfirm)
+    await m.confirm()
+    let r = try #require(m.report)
+    print("STORE: cleanup \(r.outcome), freed \(ProjectsStore.formatBytes(r.freedBytes))")
+    #expect(m.phase == .done && r.outcome == "ok" && r.refused == nil)
+    let log = try await engine.auditLog(action: "cleanup.execute", limit: 10)
+    #expect(log.first?.target == "devdock-cleanup-test" && log.first?.outcome == "ok")
+    let after = try await engine.previewCleanup(project: "devdock-cleanup-test", images: true, volumes: true, buildCache: false, cancel: nil)
+    #expect(after.items.isEmpty)
+  }
 }

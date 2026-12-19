@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "PascalCase")]
-pub struct ImageItem { pub id: String, #[serde(default)] pub repo_tags: Option<Vec<String>>, #[serde(default)] pub size: i64, #[serde(default)] pub shared_size: i64 }
+pub struct ImageItem { pub id: String, #[serde(default)] pub repo_tags: Option<Vec<String>>, #[serde(default)] pub labels: Option<HashMap<String, String>>, #[serde(default)] pub size: i64, #[serde(default)] pub shared_size: i64 }
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "PascalCase")]
@@ -16,6 +16,8 @@ pub struct MountItem { #[serde(default)] pub r#type: String, #[serde(default)] p
 #[serde(rename_all = "PascalCase")]
 pub struct ContainerItem {
     pub id: String,
+    #[serde(default)] pub names: Option<Vec<String>>,
+    #[serde(default)] pub state: Option<String>,
     #[serde(rename = "ImageID", default)] pub image_id: String,
     #[serde(default)] pub size_rw: Option<i64>,
     #[serde(default)] pub labels: Option<HashMap<String, String>>,
@@ -165,10 +167,10 @@ mod tests {
 
     fn labels(p: &str) -> Option<HashMap<String, String>> { Some(HashMap::from([(PROJECT_LABEL.to_string(), p.to_string())])) }
     fn c(id: &str, img: &str, p: Option<&str>, rw: i64, vols: &[&str]) -> ContainerItem {
-        ContainerItem { id: id.into(), image_id: img.into(), size_rw: Some(rw), labels: p.and_then(labels),
+        ContainerItem { id: id.into(), names: None, state: Some("running".into()), image_id: img.into(), size_rw: Some(rw), labels: p.and_then(labels),
             mounts: Some(vols.iter().map(|v| MountItem { r#type: "volume".into(), name: Some(v.to_string()) }).collect()) }
     }
-    fn img(id: &str, size: i64, shared: i64) -> ImageItem { ImageItem { id: id.into(), repo_tags: Some(vec![format!("{id}:latest")]), size, shared_size: shared } }
+    fn img(id: &str, size: i64, shared: i64) -> ImageItem { ImageItem { id: id.into(), repo_tags: Some(vec![format!("{id}:latest")]), labels: None, size, shared_size: shared } }
     fn vol(n: &str, p: Option<&str>, size: i64, refs: i64) -> VolumeItem {
         VolumeItem { name: n.into(), labels: p.and_then(labels), usage_data: Some(VolumeUsageData { size, ref_count: refs }) }
     }

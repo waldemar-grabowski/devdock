@@ -7,6 +7,9 @@ import DevDockFFI
 struct DiskView: View {
   let store: ProjectsStore
   @State private var expanded: Set<String> = []
+  /// "" = whole runtime, else a project name.
+  @State private var cleanup: String?
+  @State private var history = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -23,6 +26,9 @@ struct DiskView: View {
         } else {
           Button("Rescan") { store.scanDisk() }
         }
+        Button("Clean Up Runtime…") { cleanup = "" }
+          .help("Dangling images and unused build cache, after a preview")
+        Button("History") { history = true }
       }
       if let r = store.disk {
         List {
@@ -33,6 +39,7 @@ struct DiskView: View {
             } label: {
               HStack {
                 Text(p.project).font(.headline)
+                Button("Clean Up…") { cleanup = p.project }.controlSize(.small)
                 Spacer()
                 Text("containers \(fmt(p.containersBytes)) · images \(fmt(p.imagesExclusiveBytes)) · volumes \(fmt(p.volumesBytes))")
                   .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -51,6 +58,16 @@ struct DiskView: View {
     }
     .padding()
     .navigationTitle("Disk Usage")
+    .sheet(item: Binding(get: { cleanup.map(CleanupTarget.init) }, set: { cleanup = $0?.id }), onDismiss: { store.scanDisk() }) { t in
+      CleanupView(model: CleanupModel(project: t.id.isEmpty ? nil : t.id, engine: store.engine))
+    }
+    .sheet(isPresented: $history) {
+      VStack(alignment: .leading) {
+        Text("Cleanup History").font(.title2.bold())
+        CleanupHistoryView(engine: store.engine)
+        HStack { Spacer(); Button("Done") { history = false }.keyboardShortcut(.defaultAction) }
+      }.padding(20)
+    }
     .onAppear { if store.disk == nil { store.scanDisk() } }
     .onDisappear { store.cancelDiskScan() }
   }
@@ -78,3 +95,5 @@ struct DiskView: View {
 
   func fmt(_ b: UInt64) -> String { ProjectsStore.formatBytes(b) }
 }
+
+struct CleanupTarget: Identifiable { let id: String }

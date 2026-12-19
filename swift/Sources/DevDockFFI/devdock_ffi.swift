@@ -541,6 +541,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
     typealias FfiType = Double
     typealias SwiftType = Double
@@ -790,6 +806,16 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func version() throws  -> String
     
     /**
+     * The user confirmed this preview: returns a one-time token for `execute_cleanup`, valid 5 minutes.
+     */
+    func approveCleanup(planId: String) throws  -> String
+    
+    /**
+     * Audit log, newest first (`action` filter optional, `limit` at most 1000).
+     */
+    func auditLog(action: String?, limit: UInt32) async throws  -> [AuditEntryInfo]
+    
+    /**
      * `compose down` for a running or stopped project (containers and networks; volumes are kept).
      */
     func composeDown(name: String, cancel: CancelToken?) async throws 
@@ -803,6 +829,13 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
      * Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
      */
     func diskUsage(cancel: CancelToken?) async throws  -> DiskReportInfo
+    
+    /**
+     * Runs an approved cleanup. Re-plans first and refuses if anything changed, if the token is
+     * wrong or used, or if a volume's name is missing from `typed_volume_names`. Not cancellable:
+     * once removal starts it runs to the end, and every outcome goes to the audit log.
+     */
+    func executeCleanup(project: String?, images: Bool, volumes: Bool, buildCache: Bool, planId: String, token: String, typedVolumeNames: [String]) async throws  -> CleanupReportInfo
     
     /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
@@ -825,9 +858,19 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
      */
     func listProjects(cancel: CancelToken?) async throws  -> [ProjectInfo]
     
+    /**
+     * Cleanup preview for one project (or the whole runtime when `project` is None). Read-only.
+     */
+    func previewCleanup(project: String?, images: Bool, volumes: Bool, buildCache: Bool, cancel: CancelToken?) async throws  -> CleanupPreviewInfo
+    
     func restartContainer(id: String, cancel: CancelToken?) async throws 
     
     func restartProject(name: String, cancel: CancelToken?) async throws 
+    
+    /**
+     * Where the database lives (call before the first cleanup or audit call; tests use a temp dir).
+     */
+    func setStorePath(path: String) throws 
     
     /**
      * Command line for a terminal that opens a shell in the container (bash if present, else sh).
@@ -976,6 +1019,38 @@ open func version()throws  -> String  {
 }
     
     /**
+     * The user confirmed this preview: returns a one-time token for `execute_cleanup`, valid 5 minutes.
+     */
+open func approveCleanup(planId: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_devdockengine_approve_cleanup(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(planId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Audit log, newest first (`action` filter optional, `limit` at most 1000).
+     */
+open func auditLog(action: String?, limit: UInt32)async throws  -> [AuditEntryInfo]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_audit_log(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(action),FfiConverterUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeAuditEntryInfo.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
      * `compose down` for a running or stopped project (containers and networks; volumes are kept).
      */
 open func composeDown(name: String, cancel: CancelToken?)async throws   {
@@ -1028,6 +1103,27 @@ open func diskUsage(cancel: CancelToken?)async throws  -> DiskReportInfo  {
             completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeDiskReportInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * Runs an approved cleanup. Re-plans first and refuses if anything changed, if the token is
+     * wrong or used, or if a volume's name is missing from `typed_volume_names`. Not cancellable:
+     * once removal starts it runs to the end, and every outcome goes to the audit log.
+     */
+open func executeCleanup(project: String?, images: Bool, volumes: Bool, buildCache: Bool, planId: String, token: String, typedVolumeNames: [String])async throws  -> CleanupReportInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_execute_cleanup(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(project),FfiConverterBool.lower(images),FfiConverterBool.lower(volumes),FfiConverterBool.lower(buildCache),FfiConverterString.lower(planId),FfiConverterString.lower(token),FfiConverterSequenceString.lower(typedVolumeNames)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCleanupReportInfo_lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
@@ -1105,6 +1201,25 @@ open func listProjects(cancel: CancelToken?)async throws  -> [ProjectInfo]  {
         )
 }
     
+    /**
+     * Cleanup preview for one project (or the whole runtime when `project` is None). Read-only.
+     */
+open func previewCleanup(project: String?, images: Bool, volumes: Bool, buildCache: Bool, cancel: CancelToken?)async throws  -> CleanupPreviewInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_preview_cleanup(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(project),FfiConverterBool.lower(images),FfiConverterBool.lower(volumes),FfiConverterBool.lower(buildCache),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCleanupPreviewInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
 open func restartContainer(id: String, cancel: CancelToken?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1135,6 +1250,18 @@ open func restartProject(name: String, cancel: CancelToken?)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeFfiError_lift
         )
+}
+    
+    /**
+     * Where the database lives (call before the first cleanup or audit call; tests use a temp dir).
+     */
+open func setStorePath(path: String)throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_devdock_ffi_fn_method_devdockengine_set_store_path(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -2309,6 +2436,338 @@ public func FfiConverterTypeSubscription_lift(_ handle: UInt64) throws -> Subscr
 
 
 
+public struct AuditEntryInfo: Equatable, Hashable {
+    public var id: Int64
+    public var tsMs: Int64
+    public var actor: String
+    public var action: String
+    public var target: String
+    public var outcome: String
+    public var detailJson: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: Int64, tsMs: Int64, actor: String, action: String, target: String, outcome: String, detailJson: String) {
+        self.id = id
+        self.tsMs = tsMs
+        self.actor = actor
+        self.action = action
+        self.target = target
+        self.outcome = outcome
+        self.detailJson = detailJson
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AuditEntryInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAuditEntryInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AuditEntryInfo {
+        return
+            try AuditEntryInfo(
+                id: FfiConverterInt64.read(from: &buf), 
+                tsMs: FfiConverterInt64.read(from: &buf), 
+                actor: FfiConverterString.read(from: &buf), 
+                action: FfiConverterString.read(from: &buf), 
+                target: FfiConverterString.read(from: &buf), 
+                outcome: FfiConverterString.read(from: &buf), 
+                detailJson: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AuditEntryInfo, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.id, into: &buf)
+        FfiConverterInt64.write(value.tsMs, into: &buf)
+        FfiConverterString.write(value.actor, into: &buf)
+        FfiConverterString.write(value.action, into: &buf)
+        FfiConverterString.write(value.target, into: &buf)
+        FfiConverterString.write(value.outcome, into: &buf)
+        FfiConverterString.write(value.detailJson, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAuditEntryInfo_lift(_ buf: RustBuffer) throws -> AuditEntryInfo {
+    return try FfiConverterTypeAuditEntryInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAuditEntryInfo_lower(_ value: AuditEntryInfo) -> RustBuffer {
+    return FfiConverterTypeAuditEntryInfo.lower(value)
+}
+
+
+public struct CleanupItemInfo: Equatable, Hashable {
+    public var kind: CleanupItemKind
+    public var id: String
+    public var name: String
+    public var bytes: UInt64
+    public var project: String?
+    public var reason: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: CleanupItemKind, id: String, name: String, bytes: UInt64, project: String?, reason: String) {
+        self.kind = kind
+        self.id = id
+        self.name = name
+        self.bytes = bytes
+        self.project = project
+        self.reason = reason
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CleanupItemInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCleanupItemInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CleanupItemInfo {
+        return
+            try CleanupItemInfo(
+                kind: FfiConverterTypeCleanupItemKind.read(from: &buf), 
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                bytes: FfiConverterUInt64.read(from: &buf), 
+                project: FfiConverterOptionString.read(from: &buf), 
+                reason: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CleanupItemInfo, into buf: inout [UInt8]) {
+        FfiConverterTypeCleanupItemKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt64.write(value.bytes, into: &buf)
+        FfiConverterOptionString.write(value.project, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCleanupItemInfo_lift(_ buf: RustBuffer) throws -> CleanupItemInfo {
+    return try FfiConverterTypeCleanupItemInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCleanupItemInfo_lower(_ value: CleanupItemInfo) -> RustBuffer {
+    return FfiConverterTypeCleanupItemInfo.lower(value)
+}
+
+
+public struct CleanupItemResult: Equatable, Hashable {
+    public var item: CleanupItemInfo
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(item: CleanupItemInfo, error: String?) {
+        self.item = item
+        self.error = error
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CleanupItemResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCleanupItemResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CleanupItemResult {
+        return
+            try CleanupItemResult(
+                item: FfiConverterTypeCleanupItemInfo.read(from: &buf), 
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CleanupItemResult, into buf: inout [UInt8]) {
+        FfiConverterTypeCleanupItemInfo.write(value.item, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCleanupItemResult_lift(_ buf: RustBuffer) throws -> CleanupItemResult {
+    return try FfiConverterTypeCleanupItemResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCleanupItemResult_lower(_ value: CleanupItemResult) -> RustBuffer {
+    return FfiConverterTypeCleanupItemResult.lower(value)
+}
+
+
+/**
+ * What a cleanup would remove. Nothing has been removed.
+ */
+public struct CleanupPreviewInfo: Equatable, Hashable {
+    public var planId: String
+    public var project: String?
+    public var items: [CleanupItemInfo]
+    public var totalBytes: UInt64
+    public var kept: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(planId: String, project: String?, items: [CleanupItemInfo], totalBytes: UInt64, kept: [String]) {
+        self.planId = planId
+        self.project = project
+        self.items = items
+        self.totalBytes = totalBytes
+        self.kept = kept
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CleanupPreviewInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCleanupPreviewInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CleanupPreviewInfo {
+        return
+            try CleanupPreviewInfo(
+                planId: FfiConverterString.read(from: &buf), 
+                project: FfiConverterOptionString.read(from: &buf), 
+                items: FfiConverterSequenceTypeCleanupItemInfo.read(from: &buf), 
+                totalBytes: FfiConverterUInt64.read(from: &buf), 
+                kept: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CleanupPreviewInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.planId, into: &buf)
+        FfiConverterOptionString.write(value.project, into: &buf)
+        FfiConverterSequenceTypeCleanupItemInfo.write(value.items, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+        FfiConverterSequenceString.write(value.kept, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCleanupPreviewInfo_lift(_ buf: RustBuffer) throws -> CleanupPreviewInfo {
+    return try FfiConverterTypeCleanupPreviewInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCleanupPreviewInfo_lower(_ value: CleanupPreviewInfo) -> RustBuffer {
+    return FfiConverterTypeCleanupPreviewInfo.lower(value)
+}
+
+
+/**
+ * Result of `execute_cleanup`. `refused` set means nothing was removed.
+ */
+public struct CleanupReportInfo: Equatable, Hashable {
+    public var outcome: String
+    public var results: [CleanupItemResult]
+    public var freedBytes: UInt64
+    public var refused: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(outcome: String, results: [CleanupItemResult], freedBytes: UInt64, refused: String?) {
+        self.outcome = outcome
+        self.results = results
+        self.freedBytes = freedBytes
+        self.refused = refused
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CleanupReportInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCleanupReportInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CleanupReportInfo {
+        return
+            try CleanupReportInfo(
+                outcome: FfiConverterString.read(from: &buf), 
+                results: FfiConverterSequenceTypeCleanupItemResult.read(from: &buf), 
+                freedBytes: FfiConverterUInt64.read(from: &buf), 
+                refused: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CleanupReportInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.outcome, into: &buf)
+        FfiConverterSequenceTypeCleanupItemResult.write(value.results, into: &buf)
+        FfiConverterUInt64.write(value.freedBytes, into: &buf)
+        FfiConverterOptionString.write(value.refused, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCleanupReportInfo_lift(_ buf: RustBuffer) throws -> CleanupReportInfo {
+    return try FfiConverterTypeCleanupReportInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCleanupReportInfo_lower(_ value: CleanupReportInfo) -> RustBuffer {
+    return FfiConverterTypeCleanupReportInfo.lower(value)
+}
+
+
 public struct ComposeFileInfo: Equatable, Hashable {
     public var path: String
     public var name: String
@@ -3004,6 +3463,86 @@ public func FfiConverterTypeVolumeUseInfo_lift(_ buf: RustBuffer) throws -> Volu
 
 
 
+public enum CleanupItemKind: Equatable, Hashable {
+    
+    case container
+    case image
+    case volume
+    case buildCache
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CleanupItemKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCleanupItemKind: FfiConverterRustBuffer {
+    typealias SwiftType = CleanupItemKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CleanupItemKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .container
+        
+        case 2: return .image
+        
+        case 3: return .volume
+        
+        case 4: return .buildCache
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CleanupItemKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .container:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .image:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .volume:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .buildCache:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCleanupItemKind_lift(_ buf: RustBuffer) throws -> CleanupItemKind {
+    return try FfiConverterTypeCleanupItemKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCleanupItemKind_lower(_ value: CleanupItemKind) -> RustBuffer {
+    return FfiConverterTypeCleanupItemKind.lower(value)
+}
+
+
+
+
 public enum ConnectionState: Equatable, Hashable {
     
     case connecting
@@ -3322,6 +3861,81 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeAuditEntryInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [AuditEntryInfo]
+
+    public static func write(_ value: [AuditEntryInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAuditEntryInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AuditEntryInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AuditEntryInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAuditEntryInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCleanupItemInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [CleanupItemInfo]
+
+    public static func write(_ value: [CleanupItemInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCleanupItemInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CleanupItemInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CleanupItemInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCleanupItemInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCleanupItemResult: FfiConverterRustBuffer {
+    typealias SwiftType = [CleanupItemResult]
+
+    public static func write(_ value: [CleanupItemResult], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCleanupItemResult.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CleanupItemResult] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CleanupItemResult]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCleanupItemResult.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeContainerInfo: FfiConverterRustBuffer {
     typealias SwiftType = [ContainerInfo]
 
@@ -3603,6 +4217,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_version() != 36398) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_approve_cleanup() != 45360) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_audit_log() != 30949) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_down() != 61251) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3610,6 +4230,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_disk_usage() != 2475) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_execute_cleanup() != 46343) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_follow_logs() != 13127) {
@@ -3624,10 +4247,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_projects() != 60401) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_preview_cleanup() != 9560) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_restart_container() != 33004) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_restart_project() != 26562) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_set_store_path() != 44835) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_shell_command() != 24743) {

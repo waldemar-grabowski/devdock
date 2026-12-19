@@ -17,7 +17,8 @@ public final class ProjectsStore {
   /// Compose files opened in DevDock, most recent first (persisted).
   public private(set) var recents: [RecentProject] = []
 
-  private let engine: DevDockEngine
+  /// The Rust engine this store drives (views use it for one-off flows like cleanup).
+  public let engine: DevDockEngine
   private let defaults: UserDefaults
   private var subscription: Subscription?
   private var pump: Task<Void, Never>?
