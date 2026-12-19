@@ -12,6 +12,8 @@ uniffi = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 devdock-docker = { path = "../devdock-docker" }
+devdock-store = { path = "../devdock-store" }
+serde_json = "1"
 futures-util = { workspace = true }
 
 [[bin]]

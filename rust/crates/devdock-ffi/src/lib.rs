@@ -68,6 +68,23 @@ impl CancelToken {
 #[derive(uniffi::Object, Default)]
 pub struct DevDockEngine {
     listener: Mutex<Option<Arc<dyn EventListener>>>,
+    approvals: Arc<devdock_docker::executor::Approvals>,
+    store_path: Mutex<Option<std::path::PathBuf>>,
+    store: tokio::sync::OnceCell<devdock_store::Store>,
+}
+
+impl DevDockEngine {
+    /// Opens the database on first use: the path given to `set_store_path`, else
+    /// ~/Library/Application Support/DevDock/devdock.sqlite.
+    async fn store(&self) -> Result<devdock_store::Store, FfiError> {
+        let path = self.store_path.lock().unwrap().clone().unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/DevDock/devdock.sqlite")
+        });
+        self.store.get_or_try_init(|| async move {
+            runtime().spawn(devdock_store::Store::open(path)).await.map_err(|e| FfiError::Internal { message: e.to_string() })?
+                .map_err(|e| FfiError::Docker { message: e.to_string() })
+        }).await.cloned()
+    }
 }
 
 #[uniffi::export]
@@ -231,6 +248,14 @@ impl From<devdock_docker::cleanup::OperationPreview> for CleanupPreviewInfo {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupItemResult { pub item: CleanupItemInfo, pub error: Option<String> }
+/// Result of `execute_cleanup`. `refused` set means nothing was removed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupReportInfo { pub outcome: String, pub results: Vec<CleanupItemResult>, pub freed_bytes: u64, pub refused: Option<String> }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AuditEntryInfo { pub id: i64, pub ts_ms: i64, pub actor: String, pub action: String, pub target: String, pub outcome: String, pub detail_json: String }
+
 #[uniffi::export(with_foreign)]
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
@@ -351,6 +376,50 @@ impl DevDockEngine {
             let scope = project.map_or(Scope::Runtime, Scope::Project);
             Ok(devdock_docker::cleanup::preview(&d, &scope, Options { images, volumes, build_cache }).await?.into())
         }).await
+    }
+
+    /// Where the database lives (call before the first cleanup or audit call; tests use a temp dir).
+    pub fn set_store_path(&self, path: String) -> Result<(), FfiError> {
+        guard(|| *self.store_path.lock().unwrap() = Some(path.into()))
+    }
+
+    /// The user confirmed this preview: returns a one-time token for `execute_cleanup`, valid 5 minutes.
+    pub fn approve_cleanup(&self, plan_id: String) -> Result<String, FfiError> { guard(|| self.approvals.approve_id(&plan_id)) }
+
+    /// Runs an approved cleanup. Re-plans first and refuses if anything changed, if the token is
+    /// wrong or used, or if a volume's name is missing from `typed_volume_names`. Not cancellable:
+    /// once removal starts it runs to the end, and every outcome goes to the audit log.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_cleanup(&self, project: Option<String>, images: bool, volumes: bool, build_cache: bool,
+                                 plan_id: String, token: String, typed_volume_names: Vec<String>) -> Result<CleanupReportInfo, FfiError> {
+        use devdock_docker::{cleanup::{Options, Scope}, executor};
+        let store = self.store().await?;
+        let scope = project.map_or(Scope::Runtime, Scope::Project);
+        let opt = Options { images, volumes, build_cache };
+        let approvals = self.approvals.clone();
+        let sc = scope.clone();
+        let r = runtime().spawn(async move {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            let fresh = devdock_docker::cleanup::preview(&d, &sc, opt).await?;
+            executor::run(&d, &store, &approvals, &fresh, &plan_id, &token, &typed_volume_names).await
+                .map_err(|e| FfiError::Docker { message: e.to_string() })
+        }).await.map_err(|e| FfiError::Internal { message: e.to_string() })??;
+        let p: CleanupPreviewInfo = devdock_docker::cleanup::OperationPreview { plan_id: String::new(), scope, total_bytes: 0, kept: vec![],
+            items: r.results.iter().map(|x| x.item.clone()).collect() }.into();
+        Ok(CleanupReportInfo {
+            outcome: r.outcome.as_str().into(), freed_bytes: r.freed_bytes, refused: r.refused.map(|x| x.to_string()),
+            results: p.items.into_iter().zip(r.results).map(|(item, x)| CleanupItemResult { item, error: x.error }).collect(),
+        })
+    }
+
+    /// Audit log, newest first (`action` filter optional, `limit` at most 1000).
+    pub async fn audit_log(&self, action: Option<String>, limit: u32) -> Result<Vec<AuditEntryInfo>, FfiError> {
+        let store = self.store().await?;
+        let q = devdock_store::audit::Query { action, limit: Some(limit), ..Default::default() };
+        let v = runtime().spawn(async move { store.audit_query(q).await }).await
+            .map_err(|e| FfiError::Internal { message: e.to_string() })?.map_err(|e| FfiError::Docker { message: e.to_string() })?;
+        Ok(v.into_iter().map(|e| AuditEntryInfo { id: e.id, ts_ms: e.ts_ms, actor: e.entry.actor, action: e.entry.action, target: e.entry.target,
+            outcome: e.entry.outcome.as_str().into(), detail_json: e.entry.detail.to_string() }).collect())
     }
 
     /// One-shot snapshot.
