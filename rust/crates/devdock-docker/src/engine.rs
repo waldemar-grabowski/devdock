@@ -23,6 +23,8 @@ pub struct Container {
     pub service: String,
     pub state: String,
     pub status: String,
+    /// Published host ports (unpublished container ports are left out).
+    pub ports: Vec<crate::ports::PortBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +110,7 @@ pub async fn list_projects(d: &Docker) -> Result<Vec<Project>, EngineError> {
             service: labels.get(SERVICE_LABEL).cloned().unwrap_or_default(),
             state: c.state.map(|s| s.to_string()).unwrap_or_default(),
             status: c.status.unwrap_or_default(),
+            ports: crate::ports::bindings(c.ports.as_deref().unwrap_or_default()),
         });
     }
     let mut v: Vec<Project> = by.into_values().collect();

@@ -142,4 +142,44 @@ import DevDockBridge
     store.stopStats()
     #expect(store.usage.isEmpty && !store.isSamplingStats)
   }
+
+  /// Brings up spikes/ports-compose (publishes 18080) and takes it down again.
+  @Test func portsAttribution() async throws {
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../spikes/ports-compose").standardized.path
+    let store = ProjectsStore(engine: DevDockEngine(), defaults: try #require(UserDefaults(suiteName: "devdock-ports-\(UUID())")))
+    store.startWatching()
+    defer { store.stopWatching() }
+    #expect(await store.up(path: dir))
+    _ = try await waitFor("ports project listed") { store.projects.contains { $0.name == "devdock-ports-test" } }
+    let p = try #require(store.projects.first { $0.name == "devdock-ports-test" })
+    #expect(ProjectsStore.publishedPorts(p) == [18080])
+    #expect(ProjectsStore.formatPorts(p.containers[0]) == "18080→80")
+
+    store.portsViewerAppeared(interval: .milliseconds(300))
+    #expect(store.isRefreshingPorts)
+    _ = try await waitFor("18080 attributed") { store.ports.contains { $0.port == 18080 && $0.project == "devdock-ports-test" } }
+    let e = try #require(store.ports.first { $0.port == 18080 })
+    print("STORE: 18080 -> \(e.process ?? "-") pid \(e.pid.map(String.init) ?? "-"), \(store.ports.count) ports")
+    #expect(e.heldByRuntime && !e.conflict && e.service == "web" && e.containerPort == 80)
+    store.portsViewerDisappeared()
+    #expect(!store.isRefreshingPorts)
+
+    await store.down(project: "devdock-ports-test")
+    #expect(store.lastError == nil)
+  }
+
+  @Test func diskUsageScanAndCancel() async throws {
+    let store = ProjectsStore(engine: DevDockEngine(), defaults: try #require(UserDefaults(suiteName: "devdock-disk-\(UUID())")))
+    store.scanDisk()
+    #expect(store.isScanningDisk)
+    store.cancelDiskScan()
+    #expect(!store.isScanningDisk && store.disk == nil)
+    store.scanDisk()
+    await store.waitForDiskScan()
+    let r = try #require(store.disk)
+    print("STORE: disk \(r.projects.count) projects, images \(ProjectsStore.formatBytes(r.imagesTotalBytes))")
+    #expect(r.imagesTotalBytes > 0 && !store.isScanningDisk && store.lastError == nil)
+    #expect(r.projects.allSatisfy { $0.totalBytes == $0.containersBytes + $0.imagesExclusiveBytes + $0.volumesBytes })
+  }
 }

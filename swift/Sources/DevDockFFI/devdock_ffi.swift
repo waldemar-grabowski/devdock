@@ -493,6 +493,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -784,6 +800,11 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
     func composeUp(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
     
     /**
+     * Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
+     */
+    func diskUsage(cancel: CancelToken?) async throws  -> DiskReportInfo
+    
+    /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
     func followLogs(containerId: String, tail: UInt32, listener: LogListener) throws  -> Subscription
@@ -792,6 +813,12 @@ public protocol DevDockEngineProtocol: AnyObject, Sendable {
      * Validates a compose file (or a folder containing one) and returns its project name and services.
      */
     func inspectComposeFile(path: String, cancel: CancelToken?) async throws  -> ComposeFileInfo
+    
+    /**
+     * Listening TCP ports on the Mac with the owning process and, where a running compose
+     * container publishes the port, its project and service. Only the user's own processes are visible.
+     */
+    func listPorts(cancel: CancelToken?) async throws  -> [PortEntryInfo]
     
     /**
      * One-shot snapshot.
@@ -987,6 +1014,25 @@ open func composeUp(path: String, cancel: CancelToken?)async throws  -> ComposeF
 }
     
     /**
+     * Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
+     */
+open func diskUsage(cancel: CancelToken?)async throws  -> DiskReportInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_disk_usage(
+                        self.uniffiCloneHandle(),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeDiskReportInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
      * Follows a container's logs (last `tail` lines first) until cancelled or the container stops.
      */
 open func followLogs(containerId: String, tail: UInt32, listener: LogListener)throws  -> Subscription  {
@@ -1016,6 +1062,26 @@ open func inspectComposeFile(path: String, cancel: CancelToken?)async throws  ->
             completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeComposeFileInfo_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * Listening TCP ports on the Mac with the owning process and, where a running compose
+     * container publishes the port, its project and service. Only the user's own processes are visible.
+     */
+open func listPorts(cancel: CancelToken?)async throws  -> [PortEntryInfo]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_devdock_ffi_fn_method_devdockengine_list_ports(
+                        self.uniffiCloneHandle(),FfiConverterOptionTypeCancelToken.lower(cancel)
+                )
+            },
+            pollFunc: ffi_devdock_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_devdock_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_devdock_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypePortEntryInfo.lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
@@ -2307,15 +2373,17 @@ public struct ContainerInfo: Equatable, Hashable {
     public var service: String
     public var state: String
     public var status: String
+    public var ports: [PortBindingInfo]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, service: String, state: String, status: String) {
+    public init(id: String, name: String, service: String, state: String, status: String, ports: [PortBindingInfo]) {
         self.id = id
         self.name = name
         self.service = service
         self.state = state
         self.status = status
+        self.ports = ports
     }
 
     
@@ -2338,7 +2406,8 @@ public struct FfiConverterTypeContainerInfo: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 service: FfiConverterString.read(from: &buf), 
                 state: FfiConverterString.read(from: &buf), 
-                status: FfiConverterString.read(from: &buf)
+                status: FfiConverterString.read(from: &buf), 
+                ports: FfiConverterSequenceTypePortBindingInfo.read(from: &buf)
         )
     }
 
@@ -2348,6 +2417,7 @@ public struct FfiConverterTypeContainerInfo: FfiConverterRustBuffer {
         FfiConverterString.write(value.service, into: &buf)
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
+        FfiConverterSequenceTypePortBindingInfo.write(value.ports, into: &buf)
     }
 }
 
@@ -2438,6 +2508,381 @@ public func FfiConverterTypeContainerUsage_lift(_ buf: RustBuffer) throws -> Con
 }
 
 
+/**
+ * Disk usage grouped by compose project, plus runtime totals. Build cache is runtime-wide.
+ */
+public struct DiskReportInfo: Equatable, Hashable {
+    public var projects: [ProjectDiskInfo]
+    public var imagesTotalBytes: UInt64
+    public var volumesTotalBytes: UInt64
+    public var containersTotalBytes: UInt64
+    public var buildCacheBytes: UInt64
+    public var buildCacheReclaimableBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(projects: [ProjectDiskInfo], imagesTotalBytes: UInt64, volumesTotalBytes: UInt64, containersTotalBytes: UInt64, buildCacheBytes: UInt64, buildCacheReclaimableBytes: UInt64) {
+        self.projects = projects
+        self.imagesTotalBytes = imagesTotalBytes
+        self.volumesTotalBytes = volumesTotalBytes
+        self.containersTotalBytes = containersTotalBytes
+        self.buildCacheBytes = buildCacheBytes
+        self.buildCacheReclaimableBytes = buildCacheReclaimableBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DiskReportInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiskReportInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiskReportInfo {
+        return
+            try DiskReportInfo(
+                projects: FfiConverterSequenceTypeProjectDiskInfo.read(from: &buf), 
+                imagesTotalBytes: FfiConverterUInt64.read(from: &buf), 
+                volumesTotalBytes: FfiConverterUInt64.read(from: &buf), 
+                containersTotalBytes: FfiConverterUInt64.read(from: &buf), 
+                buildCacheBytes: FfiConverterUInt64.read(from: &buf), 
+                buildCacheReclaimableBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DiskReportInfo, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeProjectDiskInfo.write(value.projects, into: &buf)
+        FfiConverterUInt64.write(value.imagesTotalBytes, into: &buf)
+        FfiConverterUInt64.write(value.volumesTotalBytes, into: &buf)
+        FfiConverterUInt64.write(value.containersTotalBytes, into: &buf)
+        FfiConverterUInt64.write(value.buildCacheBytes, into: &buf)
+        FfiConverterUInt64.write(value.buildCacheReclaimableBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiskReportInfo_lift(_ buf: RustBuffer) throws -> DiskReportInfo {
+    return try FfiConverterTypeDiskReportInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDiskReportInfo_lower(_ value: DiskReportInfo) -> RustBuffer {
+    return FfiConverterTypeDiskReportInfo.lower(value)
+}
+
+
+public struct ImageUseInfo: Equatable, Hashable {
+    public var id: String
+    public var tag: String
+    public var bytes: UInt64
+    public var shared: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, tag: String, bytes: UInt64, shared: Bool) {
+        self.id = id
+        self.tag = tag
+        self.bytes = bytes
+        self.shared = shared
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ImageUseInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImageUseInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImageUseInfo {
+        return
+            try ImageUseInfo(
+                id: FfiConverterString.read(from: &buf), 
+                tag: FfiConverterString.read(from: &buf), 
+                bytes: FfiConverterUInt64.read(from: &buf), 
+                shared: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ImageUseInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.tag, into: &buf)
+        FfiConverterUInt64.write(value.bytes, into: &buf)
+        FfiConverterBool.write(value.shared, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImageUseInfo_lift(_ buf: RustBuffer) throws -> ImageUseInfo {
+    return try FfiConverterTypeImageUseInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeImageUseInfo_lower(_ value: ImageUseInfo) -> RustBuffer {
+    return FfiConverterTypeImageUseInfo.lower(value)
+}
+
+
+/**
+ * A published port: `host_port` on the Mac forwards to `container_port`.
+ */
+public struct PortBindingInfo: Equatable, Hashable {
+    public var hostIp: String
+    public var hostPort: UInt16
+    public var containerPort: UInt16
+    public var `protocol`: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(hostIp: String, hostPort: UInt16, containerPort: UInt16, `protocol`: String) {
+        self.hostIp = hostIp
+        self.hostPort = hostPort
+        self.containerPort = containerPort
+        self.`protocol` = `protocol`
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PortBindingInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortBindingInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortBindingInfo {
+        return
+            try PortBindingInfo(
+                hostIp: FfiConverterString.read(from: &buf), 
+                hostPort: FfiConverterUInt16.read(from: &buf), 
+                containerPort: FfiConverterUInt16.read(from: &buf), 
+                protocol: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortBindingInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.hostIp, into: &buf)
+        FfiConverterUInt16.write(value.hostPort, into: &buf)
+        FfiConverterUInt16.write(value.containerPort, into: &buf)
+        FfiConverterString.write(value.`protocol`, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortBindingInfo_lift(_ buf: RustBuffer) throws -> PortBindingInfo {
+    return try FfiConverterTypePortBindingInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePortBindingInfo_lower(_ value: PortBindingInfo) -> RustBuffer {
+    return FfiConverterTypePortBindingInfo.lower(value)
+}
+
+
+/**
+ * A listening TCP port on the Mac, who holds it, and which compose service publishes it.
+ */
+public struct PortEntryInfo: Equatable, Hashable {
+    public var port: UInt16
+    public var pid: UInt32?
+    public var process: String?
+    public var addresses: [String]
+    public var project: String?
+    public var service: String?
+    public var containerId: String?
+    public var containerPort: UInt16?
+    /**
+     * Held by the container runtime's port forwarder.
+     */
+    public var heldByRuntime: Bool
+    /**
+     * A compose service publishes the port but another process holds it, or nothing listens.
+     */
+    public var conflict: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(port: UInt16, pid: UInt32?, process: String?, addresses: [String], project: String?, service: String?, containerId: String?, containerPort: UInt16?, 
+        /**
+         * Held by the container runtime's port forwarder.
+         */heldByRuntime: Bool, 
+        /**
+         * A compose service publishes the port but another process holds it, or nothing listens.
+         */conflict: Bool) {
+        self.port = port
+        self.pid = pid
+        self.process = process
+        self.addresses = addresses
+        self.project = project
+        self.service = service
+        self.containerId = containerId
+        self.containerPort = containerPort
+        self.heldByRuntime = heldByRuntime
+        self.conflict = conflict
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PortEntryInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortEntryInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortEntryInfo {
+        return
+            try PortEntryInfo(
+                port: FfiConverterUInt16.read(from: &buf), 
+                pid: FfiConverterOptionUInt32.read(from: &buf), 
+                process: FfiConverterOptionString.read(from: &buf), 
+                addresses: FfiConverterSequenceString.read(from: &buf), 
+                project: FfiConverterOptionString.read(from: &buf), 
+                service: FfiConverterOptionString.read(from: &buf), 
+                containerId: FfiConverterOptionString.read(from: &buf), 
+                containerPort: FfiConverterOptionUInt16.read(from: &buf), 
+                heldByRuntime: FfiConverterBool.read(from: &buf), 
+                conflict: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortEntryInfo, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterOptionUInt32.write(value.pid, into: &buf)
+        FfiConverterOptionString.write(value.process, into: &buf)
+        FfiConverterSequenceString.write(value.addresses, into: &buf)
+        FfiConverterOptionString.write(value.project, into: &buf)
+        FfiConverterOptionString.write(value.service, into: &buf)
+        FfiConverterOptionString.write(value.containerId, into: &buf)
+        FfiConverterOptionUInt16.write(value.containerPort, into: &buf)
+        FfiConverterBool.write(value.heldByRuntime, into: &buf)
+        FfiConverterBool.write(value.conflict, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortEntryInfo_lift(_ buf: RustBuffer) throws -> PortEntryInfo {
+    return try FfiConverterTypePortEntryInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePortEntryInfo_lower(_ value: PortEntryInfo) -> RustBuffer {
+    return FfiConverterTypePortEntryInfo.lower(value)
+}
+
+
+public struct ProjectDiskInfo: Equatable, Hashable {
+    public var project: String
+    public var containersBytes: UInt64
+    public var images: [ImageUseInfo]
+    public var imagesExclusiveBytes: UInt64
+    public var volumes: [VolumeUseInfo]
+    public var volumesBytes: UInt64
+    public var totalBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(project: String, containersBytes: UInt64, images: [ImageUseInfo], imagesExclusiveBytes: UInt64, volumes: [VolumeUseInfo], volumesBytes: UInt64, totalBytes: UInt64) {
+        self.project = project
+        self.containersBytes = containersBytes
+        self.images = images
+        self.imagesExclusiveBytes = imagesExclusiveBytes
+        self.volumes = volumes
+        self.volumesBytes = volumesBytes
+        self.totalBytes = totalBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProjectDiskInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectDiskInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectDiskInfo {
+        return
+            try ProjectDiskInfo(
+                project: FfiConverterString.read(from: &buf), 
+                containersBytes: FfiConverterUInt64.read(from: &buf), 
+                images: FfiConverterSequenceTypeImageUseInfo.read(from: &buf), 
+                imagesExclusiveBytes: FfiConverterUInt64.read(from: &buf), 
+                volumes: FfiConverterSequenceTypeVolumeUseInfo.read(from: &buf), 
+                volumesBytes: FfiConverterUInt64.read(from: &buf), 
+                totalBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProjectDiskInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.project, into: &buf)
+        FfiConverterUInt64.write(value.containersBytes, into: &buf)
+        FfiConverterSequenceTypeImageUseInfo.write(value.images, into: &buf)
+        FfiConverterUInt64.write(value.imagesExclusiveBytes, into: &buf)
+        FfiConverterSequenceTypeVolumeUseInfo.write(value.volumes, into: &buf)
+        FfiConverterUInt64.write(value.volumesBytes, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectDiskInfo_lift(_ buf: RustBuffer) throws -> ProjectDiskInfo {
+    return try FfiConverterTypeProjectDiskInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectDiskInfo_lower(_ value: ProjectDiskInfo) -> RustBuffer {
+    return FfiConverterTypeProjectDiskInfo.lower(value)
+}
+
+
 public struct ProjectInfo: Equatable, Hashable {
     public var name: String
     public var workingDir: String?
@@ -2497,6 +2942,64 @@ public func FfiConverterTypeProjectInfo_lift(_ buf: RustBuffer) throws -> Projec
 #endif
 @Sendable public func FfiConverterTypeProjectInfo_lower(_ value: ProjectInfo) -> RustBuffer {
     return FfiConverterTypeProjectInfo.lower(value)
+}
+
+
+public struct VolumeUseInfo: Equatable, Hashable {
+    public var name: String
+    public var bytes: UInt64?
+    public var inUse: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, bytes: UInt64?, inUse: Bool) {
+        self.name = name
+        self.bytes = bytes
+        self.inUse = inUse
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension VolumeUseInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVolumeUseInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VolumeUseInfo {
+        return
+            try VolumeUseInfo(
+                name: FfiConverterString.read(from: &buf), 
+                bytes: FfiConverterOptionUInt64.read(from: &buf), 
+                inUse: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: VolumeUseInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionUInt64.write(value.bytes, into: &buf)
+        FfiConverterBool.write(value.inUse, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVolumeUseInfo_lift(_ buf: RustBuffer) throws -> VolumeUseInfo {
+    return try FfiConverterTypeVolumeUseInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeVolumeUseInfo_lower(_ value: VolumeUseInfo) -> RustBuffer {
+    return FfiConverterTypeVolumeUseInfo.lower(value)
 }
 
 
@@ -2674,6 +3177,78 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2797,6 +3372,106 @@ fileprivate struct FfiConverterSequenceTypeContainerUsage: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeImageUseInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [ImageUseInfo]
+
+    public static func write(_ value: [ImageUseInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeImageUseInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ImageUseInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ImageUseInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeImageUseInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortBindingInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [PortBindingInfo]
+
+    public static func write(_ value: [PortBindingInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortBindingInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortBindingInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortBindingInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortBindingInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortEntryInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [PortEntryInfo]
+
+    public static func write(_ value: [PortEntryInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortEntryInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortEntryInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortEntryInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortEntryInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProjectDiskInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [ProjectDiskInfo]
+
+    public static func write(_ value: [ProjectDiskInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProjectDiskInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProjectDiskInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProjectDiskInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProjectDiskInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectInfo: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectInfo]
 
@@ -2814,6 +3489,31 @@ fileprivate struct FfiConverterSequenceTypeProjectInfo: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeProjectInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeVolumeUseInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [VolumeUseInfo]
+
+    public static func write(_ value: [VolumeUseInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeVolumeUseInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [VolumeUseInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [VolumeUseInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeVolumeUseInfo.read(from: &buf))
         }
         return seq
     }
@@ -2909,10 +3609,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_devdock_ffi_checksum_method_devdockengine_compose_up() != 61833) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_disk_usage() != 2475) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_follow_logs() != 13127) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_inspect_compose_file() != 52084) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_devdock_ffi_checksum_method_devdockengine_list_ports() != 13999) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_devdock_ffi_checksum_method_devdockengine_list_projects() != 60401) {

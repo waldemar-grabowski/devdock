@@ -115,7 +115,35 @@ use devdock_docker::engine::{self as eng, Connection, ProjectAction};
 use futures_util::StreamExt;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ContainerInfo { pub id: String, pub name: String, pub service: String, pub state: String, pub status: String }
+pub struct ContainerInfo { pub id: String, pub name: String, pub service: String, pub state: String, pub status: String, pub ports: Vec<PortBindingInfo> }
+
+/// A published port: `host_port` on the Mac forwards to `container_port`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PortBindingInfo { pub host_ip: String, pub host_port: u16, pub container_port: u16, pub protocol: String }
+
+/// A listening TCP port on the Mac, who holds it, and which compose service publishes it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PortEntryInfo {
+    pub port: u16,
+    pub pid: Option<u32>,
+    pub process: Option<String>,
+    pub addresses: Vec<String>,
+    pub project: Option<String>,
+    pub service: Option<String>,
+    pub container_id: Option<String>,
+    pub container_port: Option<u16>,
+    /// Held by the container runtime's port forwarder.
+    pub held_by_runtime: bool,
+    /// A compose service publishes the port but another process holds it, or nothing listens.
+    pub conflict: bool,
+}
+
+impl From<devdock_docker::ports::PortEntry> for PortEntryInfo {
+    fn from(e: devdock_docker::ports::PortEntry) -> Self {
+        PortEntryInfo { port: e.port, pid: e.pid, process: e.process, addresses: e.addresses, project: e.project, service: e.service,
+            container_id: e.container_id, container_port: e.container_port, held_by_runtime: e.held_by_runtime, conflict: e.conflict }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectInfo { pub name: String, pub working_dir: Option<String>, pub containers: Vec<ContainerInfo>, pub running: u32 }
@@ -131,7 +159,8 @@ impl From<eng::Project> for ProjectInfo {
     fn from(p: eng::Project) -> Self {
         let running = p.running() as u32;
         ProjectInfo { name: p.name, working_dir: p.working_dir, running, containers: p.containers.into_iter().map(|c| ContainerInfo {
-            id: c.id, name: c.name, service: c.service, state: c.state, status: c.status }).collect() }
+            id: c.id, name: c.name, service: c.service, state: c.state, status: c.status,
+            ports: c.ports.into_iter().map(|b| PortBindingInfo { host_ip: b.host_ip, host_port: b.host_port, container_port: b.container_port, protocol: b.protocol }).collect() }).collect() }
     }
 }
 impl From<Connection> for ConnectionState {
@@ -147,6 +176,38 @@ pub struct ComposeFileInfo { pub path: String, pub name: String, pub services: V
 
 impl From<eng::ComposeFile> for ComposeFileInfo {
     fn from(c: eng::ComposeFile) -> Self { ComposeFileInfo { path: c.path, name: c.name, services: c.services } }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImageUseInfo { pub id: String, pub tag: String, pub bytes: u64, pub shared: bool }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VolumeUseInfo { pub name: String, pub bytes: Option<u64>, pub in_use: bool }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectDiskInfo {
+    pub project: String, pub containers_bytes: u64, pub images: Vec<ImageUseInfo>, pub images_exclusive_bytes: u64,
+    pub volumes: Vec<VolumeUseInfo>, pub volumes_bytes: u64, pub total_bytes: u64,
+}
+/// Disk usage grouped by compose project, plus runtime totals. Build cache is runtime-wide.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiskReportInfo {
+    pub projects: Vec<ProjectDiskInfo>, pub images_total_bytes: u64, pub volumes_total_bytes: u64,
+    pub containers_total_bytes: u64, pub build_cache_bytes: u64, pub build_cache_reclaimable_bytes: u64,
+}
+impl From<devdock_docker::disk::DiskReport> for DiskReportInfo {
+    fn from(r: devdock_docker::disk::DiskReport) -> Self {
+        DiskReportInfo {
+            projects: r.projects.into_iter().map(|p| ProjectDiskInfo {
+                total_bytes: p.total_bytes(), project: p.project, containers_bytes: p.containers_bytes,
+                images: p.images.into_iter().map(|i| ImageUseInfo { id: i.id, tag: i.tag, bytes: i.bytes, shared: i.shared }).collect(),
+                images_exclusive_bytes: p.images_exclusive_bytes,
+                volumes: p.volumes.into_iter().map(|v| VolumeUseInfo { name: v.name, bytes: v.bytes, in_use: v.in_use }).collect(),
+                volumes_bytes: p.volumes_bytes,
+            }).collect(),
+            images_total_bytes: r.images_total_bytes, volumes_total_bytes: r.volumes_total_bytes,
+            containers_total_bytes: r.containers_total_bytes, build_cache_bytes: r.build_cache_bytes,
+            build_cache_reclaimable_bytes: r.build_cache_reclaimable_bytes,
+        }
+    }
 }
 
 #[uniffi::export(with_foreign)]
@@ -241,6 +302,23 @@ impl DevDockEngine {
             let t = runtime().spawn(devdock_docker::stats::watch_stats(StatsSinkImpl(listener), iv));
             Arc::new(Subscription { handle: t.abort_handle() })
         })
+    }
+
+    /// Listening TCP ports on the Mac with the owning process and, where a running compose
+    /// container publishes the port, its project and service. Only the user's own processes are visible.
+    pub async fn list_ports(&self, cancel: Option<Arc<CancelToken>>) -> Result<Vec<PortEntryInfo>, FfiError> {
+        cancellable(cancel, async {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            Ok(devdock_docker::ports::port_map(&d).await?.into_iter().map(Into::into).collect())
+        }).await
+    }
+
+    /// Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
+    pub async fn disk_usage(&self, cancel: Option<Arc<CancelToken>>) -> Result<DiskReportInfo, FfiError> {
+        cancellable(cancel, async {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            Ok(devdock_docker::disk::disk_report(&d).await?.into())
+        }).await
     }
 
     /// One-shot snapshot.

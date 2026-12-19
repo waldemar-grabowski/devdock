@@ -189,6 +189,87 @@ public final class ProjectsStore {
     ByteCountFormatter.string(fromByteCount: Int64(clamping: b), countStyle: .memory)
   }
 
+  // MARK: Disk usage
+
+  /// Last disk-usage scan (read-only), nil before the first one.
+  public private(set) var disk: DiskReportInfo?
+  public private(set) var diskScannedAt: Date?
+  private var diskTask: Task<Void, Never>?
+  public var isScanningDisk: Bool { diskTask != nil }
+
+  /// Scans disk usage per project. A scan already running is kept, not restarted.
+  public func scanDisk() {
+    guard diskTask == nil else { return }
+    let engine = self.engine
+    let scan = UUID(); diskScan = scan
+    diskTask = Task { [weak self] in
+      do {
+        let r = try await withRustCancellation { try await engine.diskUsage(cancel: $0) }
+        self?.disk = r; self?.diskScannedAt = Date()
+      } catch FfiError.Cancelled {
+      } catch is CancellationError {
+      } catch {
+        self?.lastError = Self.describe(error)
+      }
+      if self?.diskScan == scan { self?.diskTask = nil }
+    }
+  }
+  private var diskScan: UUID?
+
+  /// Cancels a running scan; the previous result stays.
+  public func cancelDiskScan() { diskTask?.cancel(); diskTask = nil }
+
+  /// Waits for the running scan (tests).
+  public func waitForDiskScan() async { await diskTask?.value }
+
+  // MARK: Ports
+
+  /// Listening TCP ports on the Mac, attributed to compose services where they publish them.
+  public private(set) var ports: [PortEntryInfo] = []
+  public private(set) var portsRefreshedAt: Date?
+  private var portsTask: Task<Void, Never>?
+  private var portsViewers = 0
+
+  /// The Ports window counts itself in and out; ports refresh every `interval` while it is open.
+  public func portsViewerAppeared(interval: Duration = .seconds(3)) {
+    portsViewers += 1
+    guard portsViewers == 1 else { return }
+    portsTask = Task { [weak self] in
+      while !Task.isCancelled {
+        await self?.refreshPorts()
+        try? await Task.sleep(for: interval)
+      }
+    }
+  }
+  public func portsViewerDisappeared() {
+    portsViewers = max(0, portsViewers - 1)
+    if portsViewers == 0 { portsTask?.cancel(); portsTask = nil }
+  }
+  public var isRefreshingPorts: Bool { portsTask != nil }
+
+  /// One `lsof` + container list. Errors go to `lastError`.
+  public func refreshPorts() async {
+    let engine = self.engine
+    do {
+      ports = try await withRustCancellation { try await engine.listPorts(cancel: $0) }
+      portsRefreshedAt = Date()
+    } catch FfiError.Cancelled {
+    } catch {
+      lastError = Self.describe(error)
+    }
+  }
+
+  /// Published host ports of a project's containers, sorted (from the live project list).
+  public static func publishedPorts(_ project: ProjectInfo) -> [UInt16] {
+    Array(Set(project.containers.flatMap { $0.ports.map(\.hostPort) })).sorted()
+  }
+
+  /// Text for a container's published ports: "8080→80, 5432".
+  public static func formatPorts(_ c: ContainerInfo) -> String {
+    c.ports.map { $0.hostPort == $0.containerPort ? "\($0.hostPort)" : "\($0.hostPort)→\($0.containerPort)" }
+      .joined(separator: ", ")
+  }
+
   /// Container ids with an action in flight.
   public private(set) var busyContainers: Set<String> = []
 

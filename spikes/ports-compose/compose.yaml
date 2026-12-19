@@ -1,0 +1,7 @@
+# Test-only project for port attribution: publishes 18080 on the host.
+name: devdock-ports-test
+services:
+  web:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "80"]
+    ports: ["18080:80"]
