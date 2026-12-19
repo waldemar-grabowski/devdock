@@ -89,12 +89,9 @@ pub fn parse_lsof(out: &str) -> Vec<Listener> {
     v
 }
 
-/// Lists listening TCP sockets with `/usr/sbin/lsof` (argv only, no shell).
+/// Lists listening TCP sockets on this machine (see `platform::host_listeners`).
 pub async fn host_listeners() -> Result<Vec<Listener>, EngineError> {
-    let out = crate::runner::Cmd::new("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"])
-        .timeout(std::time::Duration::from_secs(10)).output().await.map_err(EngineError::Io)?;
-    // lsof exits 1 when nothing matched; that's an empty list, not an error.
-    Ok(parse_lsof(&String::from_utf8_lossy(&out.stdout)))
+    crate::platform::host_listeners().await.map_err(EngineError::Io)
 }
 
 /// Joins host listeners with the ports compose containers publish. One entry per TCP port, sorted.

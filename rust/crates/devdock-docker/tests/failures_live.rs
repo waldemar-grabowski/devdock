@@ -43,6 +43,8 @@ async fn f3_permission_denied() {
     let sock = d.path().join("docker.sock");
     let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     std::fs::set_permissions(&sock, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    // root (CI containers) ignores file modes, so there is nothing to deny
+    if std::os::unix::net::UnixStream::connect(&sock).is_ok() { eprintln!("F3 skipped: running as root"); return; }
     let e = devdock_docker::connect(&sock).await.unwrap_err();
     println!("F3: {e}");
     assert_eq!(e.kind(), FailureKind::PermissionDenied);

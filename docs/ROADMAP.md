@@ -37,3 +37,11 @@ Signing/notarization/release (DD-052, DD-079), Sparkle (DD-053), Homebrew cask (
 
 ## Rules
 No destructive operation without explicit confirmation. argv only, no shell. Tests never touch the user's own projects: use `spikes/` projects only.
+
+## Cross-platform (decided 2026-12-19)
+One Tauri 2 UI for macOS and Linux, on the shared Rust core. Steps:
+1. ✅ (PR pending) Portable core: `platform.rs` (runtime sockets, ports via /proc on Linux, data dir), tests passing on Linux.
+2. Tauri app in `desktop/` with the project dashboard.
+3. Ports, Disk, Cleanup, Settings, tray, Open With.
+4. CI on macOS and Linux.
+5. Remove the Swift app once Tauri covers everything.

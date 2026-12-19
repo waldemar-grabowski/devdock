@@ -84,10 +84,10 @@ pub struct DevDockEngine {
 
 impl DevDockEngine {
     /// Opens the database on first use: the path given to `set_store_path`, else
-    /// ~/Library/Application Support/DevDock/devdock.sqlite.
+    /// `platform::data_dir()`/devdock.sqlite.
     async fn store(&self) -> Result<devdock_store::Store, FfiError> {
         let path = self.store_path.lock().unwrap().clone().unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/DevDock/devdock.sqlite")
+            devdock_docker::platform::data_dir().join("devdock.sqlite")
         });
         self.store.get_or_try_init(|| async move {
             runtime().spawn(devdock_store::Store::open(path)).await.map_err(|e| FfiError::Internal { message: e.to_string() })?
