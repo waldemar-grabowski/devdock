@@ -43,14 +43,11 @@ pub fn resolve_git_bin() -> Option<PathBuf> {
 /// None when `dir` is not in a git work tree or git is missing.
 pub async fn git_status(dir: &Path) -> Option<GitStatus> {
     let bin = resolve_git_bin()?;
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
-              "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])
-        .current_dir(dir).env_clear()
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
-        .env("PATH", "/usr/bin:/bin").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await.ok()?.ok()?;
+    let out = crate::runner::Cmd::new(bin)
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
+               "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])
+        .cwd(dir).home().env("PATH", "/usr/bin:/bin").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0")
+        .timeout(Duration::from_secs(5)).output().await.ok()?;
     out.status.success().then(|| parse_status(&String::from_utf8_lossy(&out.stdout)))
 }
 
@@ -91,7 +88,9 @@ mod tests {
         assert_eq!((d.branch, d.upstream, d.ahead), (None, None, 0));
     }
 
+    #[allow(clippy::disallowed_methods)] // security-allow: test fixture builds a repo with plain git
     fn git(dir: &Path, args: &[&str]) {
+        // security-allow
         assert!(std::process::Command::new(resolve_git_bin().unwrap()).args(args).current_dir(dir)
             .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
             .status().unwrap().success());

@@ -186,11 +186,9 @@ const CLI_PATH: &str = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.ap
 /// so the CLI talks to the same daemon as the API client, whatever `docker context` is active (D-001 finding 4).
 pub(crate) async fn compose_cli(sock: &Path, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output, EngineError> {
     let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.arg("--host").arg(format!("unix://{}", sock.display())).arg("compose").args(args)
-        .env_clear().env("HOME", std::env::var("HOME").unwrap_or_default()).env("PATH", CLI_PATH)
-        .kill_on_drop(true);
-    if let Some(d) = dir { cmd.current_dir(d); }
+    let mut cmd = crate::runner::Cmd::new(bin).arg("--host").arg(format!("unix://{}", sock.display())).arg("compose").args(args)
+        .home().env("PATH", CLI_PATH);
+    if let Some(d) = dir { cmd = cmd.cwd(d); }
     let out = cmd.output().await.map_err(EngineError::Io)?;
     if out.status.success() { Ok(out) } else {
         Err(EngineError::Compose { code: out.status.code(), stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
@@ -239,8 +237,8 @@ pub async fn compose_support() -> Result<String, EngineError> { compose_support_
 
 pub async fn compose_support_with(bin: Option<PathBuf>) -> Result<String, EngineError> {
     let bin = bin.ok_or_else(|| EngineError::ComposeUnavailable("the docker command line tool was not found; compose features are disabled".into()))?;
-    let out = tokio::process::Command::new(bin).args(["compose", "version", "--short"]).env_clear()
-        .env("HOME", std::env::var("HOME").unwrap_or_default()).env("PATH", CLI_PATH).kill_on_drop(true).output().await.map_err(EngineError::Io)?;
+    let out = crate::runner::Cmd::new(bin).args(["compose", "version", "--short"]).home().env("PATH", CLI_PATH)
+        .timeout(Duration::from_secs(10)).output().await.map_err(EngineError::Io)?;
     check_compose_version(if out.status.success() { std::str::from_utf8(&out.stdout).unwrap_or("") } else { "" })
 }
 
@@ -319,11 +317,15 @@ pub async fn container_action(d: &Docker, id: &str, action: ProjectAction) -> Re
     Ok(())
 }
 
+/// Single-quotes `s` for a POSIX shell: the result is always exactly one literal word.
+pub fn shell_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+
 /// Shell command line that opens an interactive shell in a container, for a terminal to run.
 /// Uses the same socket as the engine and prefers bash, falling back to sh.
 pub fn shell_command(sock: &Path, container_id: &str) -> Result<String, EngineError> {
     let bin = resolve_docker_bin().ok_or(EngineError::NoDockerBinary)?;
-    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let q = shell_quote;
+    // security-allow: `sh -c` runs inside the container, as docker exec argv, in a Terminal the user opened
     Ok(format!("{} --host {} exec -it {} sh -c {}",
         q(&bin.display().to_string()), q(&format!("unix://{}", sock.display())), q(container_id),
         q("command -v bash >/dev/null 2>&1 && exec bash || exec sh")))
