@@ -189,6 +189,39 @@ public final class ProjectsStore {
     ByteCountFormatter.string(fromByteCount: Int64(clamping: b), countStyle: .memory)
   }
 
+  // MARK: Disk usage
+
+  /// Last disk-usage scan (read-only), nil before the first one.
+  public private(set) var disk: DiskReportInfo?
+  public private(set) var diskScannedAt: Date?
+  private var diskTask: Task<Void, Never>?
+  public var isScanningDisk: Bool { diskTask != nil }
+
+  /// Scans disk usage per project. A scan already running is kept, not restarted.
+  public func scanDisk() {
+    guard diskTask == nil else { return }
+    let engine = self.engine
+    let scan = UUID(); diskScan = scan
+    diskTask = Task { [weak self] in
+      do {
+        let r = try await withRustCancellation { try await engine.diskUsage(cancel: $0) }
+        self?.disk = r; self?.diskScannedAt = Date()
+      } catch FfiError.Cancelled {
+      } catch is CancellationError {
+      } catch {
+        self?.lastError = Self.describe(error)
+      }
+      if self?.diskScan == scan { self?.diskTask = nil }
+    }
+  }
+  private var diskScan: UUID?
+
+  /// Cancels a running scan; the previous result stays.
+  public func cancelDiskScan() { diskTask?.cancel(); diskTask = nil }
+
+  /// Waits for the running scan (tests).
+  public func waitForDiskScan() async { await diskTask?.value }
+
   // MARK: Ports
 
   /// Listening TCP ports on the Mac, attributed to compose services where they publish them.

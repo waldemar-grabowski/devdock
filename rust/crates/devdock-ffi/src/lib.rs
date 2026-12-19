@@ -178,6 +178,38 @@ impl From<eng::ComposeFile> for ComposeFileInfo {
     fn from(c: eng::ComposeFile) -> Self { ComposeFileInfo { path: c.path, name: c.name, services: c.services } }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImageUseInfo { pub id: String, pub tag: String, pub bytes: u64, pub shared: bool }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VolumeUseInfo { pub name: String, pub bytes: Option<u64>, pub in_use: bool }
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProjectDiskInfo {
+    pub project: String, pub containers_bytes: u64, pub images: Vec<ImageUseInfo>, pub images_exclusive_bytes: u64,
+    pub volumes: Vec<VolumeUseInfo>, pub volumes_bytes: u64, pub total_bytes: u64,
+}
+/// Disk usage grouped by compose project, plus runtime totals. Build cache is runtime-wide.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DiskReportInfo {
+    pub projects: Vec<ProjectDiskInfo>, pub images_total_bytes: u64, pub volumes_total_bytes: u64,
+    pub containers_total_bytes: u64, pub build_cache_bytes: u64, pub build_cache_reclaimable_bytes: u64,
+}
+impl From<devdock_docker::disk::DiskReport> for DiskReportInfo {
+    fn from(r: devdock_docker::disk::DiskReport) -> Self {
+        DiskReportInfo {
+            projects: r.projects.into_iter().map(|p| ProjectDiskInfo {
+                total_bytes: p.total_bytes(), project: p.project, containers_bytes: p.containers_bytes,
+                images: p.images.into_iter().map(|i| ImageUseInfo { id: i.id, tag: i.tag, bytes: i.bytes, shared: i.shared }).collect(),
+                images_exclusive_bytes: p.images_exclusive_bytes,
+                volumes: p.volumes.into_iter().map(|v| VolumeUseInfo { name: v.name, bytes: v.bytes, in_use: v.in_use }).collect(),
+                volumes_bytes: p.volumes_bytes,
+            }).collect(),
+            images_total_bytes: r.images_total_bytes, volumes_total_bytes: r.volumes_total_bytes,
+            containers_total_bytes: r.containers_total_bytes, build_cache_bytes: r.build_cache_bytes,
+            build_cache_reclaimable_bytes: r.build_cache_reclaimable_bytes,
+        }
+    }
+}
+
 #[uniffi::export(with_foreign)]
 pub trait ProjectsListener: Send + Sync {
     fn on_connection(&self, state: ConnectionState);
@@ -278,6 +310,14 @@ impl DevDockEngine {
         cancellable(cancel, async {
             let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
             Ok(devdock_docker::ports::port_map(&d).await?.into_iter().map(Into::into).collect())
+        }).await
+    }
+
+    /// Disk usage per compose project (read-only; measuring volumes can take a while, so pass a token).
+    pub async fn disk_usage(&self, cancel: Option<Arc<CancelToken>>) -> Result<DiskReportInfo, FfiError> {
+        cancellable(cancel, async {
+            let d = devdock_docker::connect(&eng::socket()?).await.map_err(eng::EngineError::from)?;
+            Ok(devdock_docker::disk::disk_report(&d).await?.into())
         }).await
     }
 

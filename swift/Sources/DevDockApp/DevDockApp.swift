@@ -31,6 +31,9 @@ struct DevDockApp: App {
       PortsView(store: store).frame(minWidth: 640, minHeight: 320)
     }
     .keyboardShortcut("p", modifiers: [.command, .shift])
+    Window("Disk Usage", id: "disk") {
+      DiskView(store: store).frame(minWidth: 640, minHeight: 360)
+    }
     MenuBarExtra(isInserted: $showMenuBarIcon) {
       MenuBarContent(store: store)
     } label: {
@@ -140,6 +143,10 @@ struct ProjectsView: View {
       }
     }
     .toolbar {
+      ToolbarItem {
+        Button { openWindow(id: "disk") } label: { Label("Disk Usage", systemImage: "internaldrive") }
+          .help("Disk used by each project's containers, images and volumes")
+      }
       ToolbarItem {
         Button { openWindow(id: "ports") } label: { Label("Ports", systemImage: "network") }
           .help("Which process and project holds each port on this Mac (⇧⌘P)")

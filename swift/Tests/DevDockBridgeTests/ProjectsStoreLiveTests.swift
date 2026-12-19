@@ -168,4 +168,18 @@ import DevDockBridge
     await store.down(project: "devdock-ports-test")
     #expect(store.lastError == nil)
   }
+
+  @Test func diskUsageScanAndCancel() async throws {
+    let store = ProjectsStore(engine: DevDockEngine(), defaults: try #require(UserDefaults(suiteName: "devdock-disk-\(UUID())")))
+    store.scanDisk()
+    #expect(store.isScanningDisk)
+    store.cancelDiskScan()
+    #expect(!store.isScanningDisk && store.disk == nil)
+    store.scanDisk()
+    await store.waitForDiskScan()
+    let r = try #require(store.disk)
+    print("STORE: disk \(r.projects.count) projects, images \(ProjectsStore.formatBytes(r.imagesTotalBytes))")
+    #expect(r.imagesTotalBytes > 0 && !store.isScanningDisk && store.lastError == nil)
+    #expect(r.projects.allSatisfy { $0.totalBytes == $0.containersBytes + $0.imagesExclusiveBytes + $0.volumesBytes })
+  }
 }
